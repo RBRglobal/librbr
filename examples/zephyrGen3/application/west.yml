@@ -8,7 +8,7 @@ manifest:
   projects:
     - name: librbr
       url: https://github.com/RBRglobal/librbr.git
-      revision: v1.3.0
+      revision: v1.2.4
       path: modules/lib/librbr/
 
 # Everything after this point is specific to this example. You will probably
@@ -18,7 +18,7 @@ manifest:
     - name: zephyr
       url: https://github.com/zephyrproject-rtos/zephyr.git
       # When updating, remember to ensure that the Zephyr CI container
-      # specified in bitbucket-pipelines.yml provides a compatible SDK.
+      # specified in .github/workflows/build.yml provides a compatible SDK.
       revision: v4.2.0
       import:
         name-allowlist:

@@ -1,0 +1,40 @@
+# Copyright (c) 2026 RBR Ltd.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Lint
+on:
+  push:
+    branches:
+      - main
+      - develop
+  pull_request:
+
+jobs:
+  formatting-check:
+    name: Formatting check
+    runs-on: ubuntu-latest
+    container: docker.io/silkeh/clang:20
+
+    steps:
+      # Prerequisite for the checkout action on Forgejo.
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install --yes nodejs
+
+      - name: Checkout the target branch
+        uses: actions/checkout@v7
+
+      - name: Check formatting
+        run: ./tools/format-check.sh
+
+  license-header-check:
+    name: License header check
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout the target branch
+        uses: actions/checkout@v7
+
+      - name: Check license headers
+        run: ./tools/license-check.sh
