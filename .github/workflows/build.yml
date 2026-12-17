@@ -1,0 +1,229 @@
+# Copyright (c) 2026 RBR Ltd.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Build
+on:
+  push:
+    branches:
+      - main
+      - develop
+  pull_request:
+
+jobs:
+  gcc-compilation:
+    name: GCC ${{matrix.gcc_version}} compilation
+    runs-on: ubuntu-latest
+
+    strategy:
+      matrix:
+        gcc_version: [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+
+    steps:
+      - name: Checkout the target branch
+        uses: actions/checkout@v7
+        with:
+          # Full clone so `git describe` can always see a tag.
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Select the container engine
+        run: |
+          for engine in podman docker
+          do
+              if command -v $engine >/dev/null
+              then
+                  echo CONTAINER_ENGINE=$(command -v $engine) >>$GITHUB_ENV
+                  exit 0
+              fi
+          done
+
+          echo "Neither Podman or Docker are installed." >&2
+          exit 1
+
+      # We also can't use a job-level `container` because we want to use some
+      # fairly old GCC containers, and those would fall afoul of
+      # https://github.com/actions/runner/issues/2906.
+      #
+      # And we can't use a step-level `uses` container, because matrix
+      # variables can't be used in that property's value:
+      #
+      #     Unrecognized named-value: 'matrix'. Located at position 1 within
+      #     expression: matrix.gcc_version
+      #
+      # So I'm going to build my own container. No blackjack, sorry.
+      - name: Create the compilation container
+        run: |
+          $CONTAINER_ENGINE run \
+            --name build \
+            --replace \
+            --tty \
+            --detach \
+            --env MAKEFLAGS=--jobs=$(nproc) \
+            --volume $(pwd):/workdir \
+            --workdir /workdir \
+            docker.io/library/gcc:${{matrix.gcc_version}}
+
+      - name: Compile the library and examples
+        run: |
+          CONTAINER_MAKE="$CONTAINER_ENGINE container exec build make"
+
+          # Gen3-only configuration (equivalent to libRBR 1.x).
+          $CONTAINER_MAKE clean
+          $CONTAINER_MAKE GEN4=0 lib libdynamiccorrection tests checknoalloc
+
+          # Gen4-only configuration.
+          $CONTAINER_MAKE clean
+          $CONTAINER_MAKE GEN3=0 lib libdynamiccorrection tests checknoalloc
+
+          # Both generations (the default configuration). Built last so the
+          # examples below link against the both-generation archive.
+          $CONTAINER_MAKE clean
+          $CONTAINER_MAKE lib libdynamiccorrection tests checknoalloc
+
+          $CONTAINER_MAKE --directory=examples/posixGen3 clean
+          $CONTAINER_MAKE --directory=examples/posixGen3 nosdl
+
+          $CONTAINER_MAKE --directory=examples/posixGen4 clean
+          $CONTAINER_MAKE --directory=examples/posixGen4
+
+          $CONTAINER_MAKE --directory=examples/posixMultiGen clean
+          $CONTAINER_MAKE --directory=examples/posixMultiGen
+
+          $CONTAINER_MAKE --directory=examples/posixCommon clean
+          $CONTAINER_MAKE --directory=examples/posixCommon
+
+          $CONTAINER_MAKE --directory=examples/dynamicCorrection clean
+          $CONTAINER_MAKE --directory=examples/dynamicCorrection
+
+  # To save time, and to avoid the need to reconfigure APT to pull from the
+  # Debian Archives on the older images, we'll only build the SDL example on
+  # the latest version of GCC.
+  sdl-example:
+    name: SDL example compilation
+    runs-on: ubuntu-latest
+    container: docker.io/library/gcc:16
+
+    steps:
+      # Node.js is a prerequisite for the checkout action on Forgejo.
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get --yes install --no-install-recommends --no-install-suggests nodejs libsdl2-dev
+
+          echo MAKEFLAGS=--jobs=$(nproc) >>$GITHUB_ENV
+
+      - name: Checkout the target branch
+        uses: actions/checkout@v7
+        with:
+          # Full clone so `git describe` can always see a tag.
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Compile the SDL example
+        run: |
+          make lib
+          make --directory=examples/posixGen3 posix-stream-sdl
+
+  zephyr-example:
+    name: Zephyr example compilation
+    runs-on: ubuntu-latest
+    # Container version pinned to provide an SDK compatible with the Zephyr
+    # version specified in west.yml.
+    container:
+      image: ghcr.io/zephyrproject-rtos/ci:v0.28.8
+
+    steps:
+      - name: Checkout the target branch
+        uses: actions/checkout@v7
+        with:
+          # Full clone so `git describe` can always see a tag.
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Set up the Zephyr workspace
+        run: |
+          cd examples/zephyrGen3/
+
+          west init --local application/
+          west update
+
+          # We're in the unique position of trying to use a consume this
+          # repository as a West module from a West application which lives
+          # within it. Once the update has finished pulling in whatever version
+          # is tagged, we'll throw it out, and symlink the local working clone
+          # in its place.
+          rm --recursive --force modules/lib/librbr/
+          ln --symbolic ../../../../ modules/lib/librbr
+
+          # Actions overrides $HOME, so CMake can't find ~/.cmake, and
+          # therefore can't find installed packages:
+          #
+          #       Could not find a package configuration file provided by
+          #       "Zephyr-sdk" (requested version 0.16) with any of the
+          #       following names:
+          #
+          # We'll explicitly tell CMake to search the Zephyr SDK path. We'll
+          # figure this out dynamically so that it will automatically adjust to
+          # new SDK versions when we bump the CI container version.
+          echo CMAKE_PREFIX_PATH=$(echo /opt/toolchains/zephyr-sdk-*/) >>$GITHUB_ENV
+
+      - name: Compile the Zephyr example
+        run: |
+          cd examples/zephyrGen3/application/
+
+          boards=$(ls -1 boards/ | cut --delimiter . --field 1 | sort | uniq)
+          for board in $boards
+          do
+              west build \
+                  --board=$board \
+                  --build-dir=build-$board/ \
+                  -- \
+                  -DEXTRA_CONF_FILE=debug.conf \
+                  -DCONFIG_LIBRBR_DYNAMIC_CORRECTION=y
+          done
+
+  # To save time, and under the assumption that the quality and relevance of
+  # scan-build findings will only improve over time, we'll perform static
+  # analysis with only a single version of Clang.
+  clang-compilation:
+    name: Clang 20 compilation and static analysis
+    runs-on: ubuntu-latest
+    container: docker.io/silkeh/clang:20
+    defaults:
+      run:
+        shell: "bash -e {0}"
+
+    steps:
+      # Node.js is a prerequisite for the checkout action on Forgejo.
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get --yes install --no-install-recommends --no-install-suggests nodejs libsdl2-dev
+
+          echo MAKEFLAGS=--jobs=$(nproc) >>$GITHUB_ENV
+
+      - name: Checkout the target branch
+        uses: actions/checkout@v7
+        with:
+          # Full clone so `git describe` can always see a tag.
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Compile with clang
+        env:
+          CC: clang
+          CCC_CC: clang
+        run: |
+          make clean
+          scan-build make lib libdynamiccorrection
+          make tests
+
+          for example in posixGen3 posixGen4 posixMultiGen posixCommon dynamicCorrection
+          do
+              pushd examples/$example
+
+              make clean
+              scan-build make
+
+              popd
+          done

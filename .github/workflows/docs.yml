@@ -1,0 +1,36 @@
+# Copyright (c) 2026 RBR Ltd.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Docs
+on:
+  push:
+    branches:
+      - main
+      - develop
+  pull_request:
+
+jobs:
+  docs:
+    name: Documentation compilation
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout the target branch
+        uses: actions/checkout@v7
+
+      - name: Install dependencies
+        run: |
+          if [ $(id -u) = 0 ]
+          then
+            APT_GET="apt-get"
+          else
+            APT_GET="sudo apt-get"
+          fi
+
+          $APT_GET update
+          # The GitHub Actions runners have pip; our Forgejo ones do not.
+          $APT_GET --yes install doxygen python3-pip
+          pip install --break-system-packages --requirement docs/requirements.txt
+
+      - name: Compile documentation
+        run: make docs SPHINXOPTS=--fail-on-warning
