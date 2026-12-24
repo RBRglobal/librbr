@@ -627,6 +627,52 @@ TEST_LOGGER4(openRejectsInvalidBuffers)
     return true;
 }
 
+/* Every Gen4 firmware type opens: the RBRsolo and RBRduet, the L4 and the OpH
+ * sensor. A Gen3 sensor, and a type no instrument has, do not. */
+TEST_LOGGER4(openFirmwareTypes)
+{
+    uint8_t commandBuffer[RBRGEN4_COMMAND_BUFFER_DEFAULT];
+    uint8_t responseBuffer[RBRGEN4_RESPONSE_BUFFER_DEFAULT];
+    RBRGen4Environment environment = conn->environment;
+    environment.command = commandBuffer;
+    environment.commandCapacity = sizeof(commandBuffer);
+    environment.response = responseBuffer;
+    environment.responseCapacity = sizeof(responseBuffer);
+
+    const struct {
+        int32_t fwType;
+        RBRGen4Error error;
+        RBRCommonGeneration generation;
+    } cases[] = {
+        {130, RBRGEN4_SUCCESS, RBRCOMMON_LOGGER4},
+        {131, RBRGEN4_SUCCESS, RBRCOMMON_LOGGER4},
+        {150, RBRGEN4_SUCCESS, RBRCOMMON_LOGGER4},
+        {206, RBRGEN4_SUCCESS, RBRCOMMON_LOGGER4},
+        {202, RBRGEN4_UNSUPPORTED, RBRCOMMON_LOGGER3},
+        {999, RBRGEN4_UNSUPPORTED, RBRCOMMON_UNKNOWN_GENERATION},
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        char response[256];
+        snprintf(response,
+                 sizeof(response),
+                 "id4 model=RBR sn=1 fwversion=3.0.0 fwtype=%" PRId32
+                 " apiversion=3.2" RESPONSE_TERMINATOR
+                 "instrument outputformat sn=off schedulelabel=on datetime=on "
+                 "crc=off" RESPONSE_TERMINATOR,
+                 cases[i].fwType);
+        TestIOBuffers_init(buffers, response, 0);
+
+        RBRGen4 opened;
+        RBRGen4Error err = RBRGen4_open(&opened, &environment, 0, buffers);
+        TEST_ASSERT_ENUM_EQ(cases[i].error, err, RBRGen4Error);
+        TEST_ASSERT_ENUM_EQ(
+            cases[i].generation, RBRGen4_getGeneration(&opened), RBRCommonGeneration);
+    }
+
+    return true;
+}
+
 /* An instrument of another generation answers `id4` with an error line, and a
  * device which is not an instrument answers with nothing useful; both are
  * reported as an unsupported instrument. A failing callback is the caller's
