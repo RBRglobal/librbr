@@ -17,8 +17,7 @@ for instrument communications:
 :c:type:`RBRGen3` for Gen3
 and :c:type:`RBRGen4` for Gen4.
 Gen3 also has :c:type:`RBRGen3Parser` for dataset parsing;
-Gen4's dataset parsing support
-will be added in a future release of libRBR.
+libRBR does not parse Gen4 datasets yet.
 The names of method functions
 are prefixed with the name of the type
 to which they apply,
@@ -27,8 +26,10 @@ as their first argument.
 This extends to many types
 beyond just the core context objects;
 for example,
-all enum types have a corresponding “name” method
-(e.g., :c:type:`RBRGen3Error` and :c:func:`RBRGen3Error_name`).
+almost every enum type has a “name” method,
+which returns its value as text
+(e.g., :c:type:`RBRGen4Error` and :c:func:`RBRGen4Error_name`).
+:c:type:`RBRGen4ReadingError` and :c:type:`RBRGen4CalibrationGroup` have none.
 
 :c:type:`RBRGen3`, :c:type:`RBRGen4` and :c:type:`RBRGen3Parser`
 are the only struct types which leverage
@@ -55,9 +56,7 @@ In general,
 one function call
 sends one command to the instrument
 and expects one response from the instrument.
-The underlying command is documented
-in a ``\command`` tag in each function's
-Doxygen comment.
+The :doc:`API reference <api/index>` names it under each function.
 There are, however,
 several Gen3 exceptions to this rule
 for large commands
@@ -74,11 +73,16 @@ applications should call a command's getter function
 to initialize the command's struct
 before calling its setter function.
 This is because setter functions
-always send all *writable* parameters,
+send the *writable* parameters,
 so leaving it initialized to a default value
 may result in an error
 (if the default value is invalid)
 or an unexpected change to instrument state.
+
+This holds for an object you have just created, too:
+a structure full of zeros is not what a new object looks like.
+Some Gen4 setters leave out a value which is not set,
+and others send it: :ref:`gen4-not-set` lists them.
 
 Even if all *writable* fields are assigned
 before calling a setter,
@@ -93,20 +97,19 @@ such as a new writable parameter for a command.
     RBRGen4Schedule schedule = {
         .label = "myschedule",
     };
-    RBRGen4Error err = RBRGen4_getSchedule(&conn, &schedule, NULL);
+    RBRGen4Error err = RBRGen4_getSchedule(&conn, &schedule, NULL, NULL, NULL);
     if (err) {
         goto cleanup;
     }
     /* Modify */
-    schedule.mode = RBRGEN4_SCHEDULE_MODE_CONTINUOUS;
-    schedule.parameters.continuous.period = 1000;
+    schedule.stream = RBRGEN4_SCHEDULE_STREAM_USB;
     const RBRGen4LabelList scheduleGroupList = {
         .size = 1,
         .len = 1,
         .labels = (RBRGen4Label[]){"mygroup"},
     };
     /* Write */
-    err = RBRGen4_setSchedule(&conn, &schedule, &scheduleGroupList);
+    err = RBRGen4_setSchedule(&conn, &schedule, &scheduleGroupList, NULL, NULL);
     if (err) {
         goto cleanup;
     }
@@ -126,13 +129,12 @@ or passing it further up the call stack:
 
 .. code-block:: c
 
-   RBRGen3Error err;
-   RBRGen3Foo foo;
-   if ((err = RBRGen3_foo(conn, &foo)) != RBRGEN3_SUCCESS)
-   {
+   RBRGen4Clock clock;
+   RBRGen4Error err = RBRGen4_getClock(&conn, &clock);
+   if (err != RBRGEN4_SUCCESS) {
        return err;
    }
-   /* Operate on foo. */
+   /* Use clock. */
 
 Read-Only and Write-Only Members
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -176,6 +178,12 @@ from platform-specific tasks
 by delegating these tasks
 to callback functions
 implemented by the library user.
+Those of the two APIs have the same shape,
+and :doc:`getting-started-gen4` says what each must do.
+There is one difference:
+when no data arrives,
+a Gen3 read callback must return ``RBRGEN3_TIMEOUT``
+(see "Character Timeout" in :doc:`timeouts`).
 
 Streaming
 ~~~~~~~~~
@@ -199,6 +207,7 @@ of downloading and parsing,
 and similar implementation of handling
 for streamed and downloaded data.
 See the ``posixGen3/posix-parse-download.c`` example.
+Only the Gen3 API has a parser.
 
 Generation Detection
 ~~~~~~~~~~~~~~~~~~~~

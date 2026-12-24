@@ -131,13 +131,35 @@ The example source must also expect five channels:
 
 ## Usage for each example
 
-| File name | Invocation | Notes
-| --------- | ---------- | -----
-| `posix-parse-file-dynamiccorrection.c` | `./posix-parse-file-dynamiccorrection ../sampledata/dynamiccorrection-sample.bin 4` | The sample `.bin` file columns have to be: Cmeas(mS/cm), Tmeas(°C), Pmeas(sea pressure, dbar), Tcond(°C). |
-| `posix-stream-dynamiccorrection.c` | `./posix-stream-dynamiccorrection /dev/ttyS5` | See above: “Check the baud rate”, “Dynamic correction channel dependency”. |
-| `posix-parse-download-dataset.c` | `./posix-parse-download-dataset /dev/ttyS5 1` | See above: “Check the baud rate”, “Downloading from postprocessed data”. |
+`<device>` is the instrument's port, such as `/dev/ttyUSB0`;
+see above, “Confirm which port is in use”.
 
-(to be continued...)
+> ⚠️ An example which starts a deployment **erases the instrument's memory**,
+> replaces its sampling mode, sampling period, deployment times and memory format
+> (with EasyParse),
+> and turns thresholding and twist activation off.
+> The table says which do.
+
+| Example | Arguments | What it does | What it changes on the instrument |
+| ------- | --------- | ------------ | --------------------------------- |
+| `posix-stream` | `<device>` | Prints samples as the instrument streams them. | Turns streaming on over the link in use. If the instrument is not logging, starts a deployment, which **erases its memory**. |
+| `posix-stream-sdl` | `<device>` | Plots streamed samples in a window. Needs SDL 2. | As `posix-stream`. |
+| `posix-stream-dynamiccorrection` | `<device>` | Applies the dynamic correction to streamed samples. See above, “Dynamic correction channel dependency”. | As `posix-stream`. |
+| `posix-fetch` | `<device>` | Asks for one sample after another. | Turns streaming off over the link in use. |
+| `posix-pauseresume` | `<device>` | Pauses a running deployment, then resumes it. | Turns streaming on over the link in use. |
+| `posix-download` | `<device>` | Downloads the instrument's memory to `<serial number>.bin` in the current directory. Run again, it continues where the file ends. | Nothing. |
+| `posix-download-wifi` | none | As `posix-download`, over the instrument's Wi-Fi. Join its network first, whose name is `RBR` and the serial number. | Nothing. |
+| `posix-parse-download` | `<device>` | Starts a deployment, then downloads and prints its samples as they are recorded. | Turns streaming off. Always starts a new deployment, which **erases its memory**. |
+| `posix-parse-download-dataset` | `<device> <dataset>` | Downloads and prints dataset 1 (the samples) or 4 (the post-processed data). See above, “Downloading from postprocessed data”. | Turns streaming off. |
+| `posix-postprocessing` | `<device>` | Has the instrument summarise the last half-hour of its data: sample count, mean and standard deviation. Its data must be in the EasyParse format. | Replaces the post-processing configuration and its results. |
+| `posix-parse-file` | `<file> <channels>` | Prints the samples of a file `posix-download` made from data in the EasyParse format, with that many channels. | Needs no instrument. |
+| `posix-parse-file-dynamiccorrection` | `<file> <channels>` | Applies the dynamic correction to such a file. Its channels must be conductivity (mS/cm), temperature (°C), sea pressure (dbar) and conductivity cell temperature (°C), in that order. | Needs no instrument. |
+
+To try the last one with the sample data:
+
+~~~{.sh}
+$ ./posix-parse-file-dynamiccorrection ../sampledata/dynamiccorrection-sample.bin 4
+~~~
 
 ## Contributing
 

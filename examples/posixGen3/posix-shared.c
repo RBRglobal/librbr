@@ -85,7 +85,7 @@ RBRGen3Error instrumentTime(const RBRGen3 *conn, RBRGen3DateTime *time)
 
     struct timespec result;
     clock_gettime(CLOCK_MONOTONIC, &result);
-    *time = (result.tv_sec * 1000) + (result.tv_nsec / 1000000);
+    *time = ((int64_t) result.tv_sec * 1000) + (result.tv_nsec / 1000000);
     return RBRGEN3_SUCCESS;
 }
 

@@ -480,3 +480,29 @@ TEST_LOGGER3(stream_sample_parse)
 
     return true;
 }
+
+/* Every format libRBR names is reported, and one it does not is none. */
+TEST_LOGGER3(getOutputFormatAll)
+{
+    const struct {
+        const char *response;
+        RBRGen3OutputFormat expected;
+    } cases[] = {
+        {"outputformat type = caltext01" RESPONSE_TERMINATOR, RBRGEN3_OUTFORMAT_CALTEXT01},
+        {"outputformat type = caltext02" RESPONSE_TERMINATOR, RBRGEN3_OUTFORMAT_CALTEXT02},
+        {"outputformat type = caltext03" RESPONSE_TERMINATOR, RBRGEN3_OUTFORMAT_CALTEXT03},
+        {"outputformat type = caltext04" RESPONSE_TERMINATOR, RBRGEN3_OUTFORMAT_CALTEXT04},
+        {"outputformat type = caltext07" RESPONSE_TERMINATOR, RBRGEN3_OUTFORMAT_CALTEXT07},
+        {"outputformat type = caltext08" RESPONSE_TERMINATOR, RBRGEN3_OUTFORMAT_NONE},
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        RBRGen3OutputFormat actual;
+        TestIOBuffers_init(buffers, cases[i].response, 0);
+        RBRGen3Error err = RBRGen3_getOutputFormat(conn, &actual);
+        TEST_ASSERT_ENUM_EQ(RBRGEN3_SUCCESS, err, RBRGen3Error);
+        TEST_ASSERT_ENUM_EQ(cases[i].expected, actual, RBRGen3OutputFormat);
+    }
+
+    return true;
+}

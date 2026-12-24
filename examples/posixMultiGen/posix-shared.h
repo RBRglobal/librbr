@@ -7,7 +7,11 @@
 /**
  * \file posix-shared.h
  *
- * \brief Shared functions used by the libRBR POSIX examples.
+ * \brief Connecting to an instrument with either generation's API.
+ *
+ * Each function has a Gen3 and a Gen4 version, because each API has types of
+ * its own. For a walk through the callbacks and buffers of one API, see
+ * posixGen4/posix-shared.c.
  */
 
 #ifndef LIBRBR_POSIXMULTIGEN_POSIX_SHARED_H
@@ -18,28 +22,42 @@ extern "C" {
 #endif
 
 #include "RBRGen3.h"
+#include "RBRGen3Commands.h"
 #include "RBRGen4.h"
+#include "RBRGen4Commands.h"
 
-#define INSTRUMENT_CHARACTER_TIMEOUT_MSEC 4000
-#define INSTRUMENT_COMMAND_TIMEOUT_MSEC   10000
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
 
-int openSerialFd(const char *devicePath);
+/** \brief A command and a response buffer, large enough for either generation. */
+typedef struct Buffers {
+    uint8_t command[MAX(RBRGEN3_COMMAND_BUFFER_DEFAULT, RBRGEN4_COMMAND_BUFFER_DEFAULT)];
+    uint8_t response[MAX(RBRGEN3_RESPONSE_BUFFER_DEFAULT, RBRGEN4_RESPONSE_BUFFER_DEFAULT)];
+} Buffers;
 
-RBRGen3Error gen3InstrumentTime(const RBRGen3 *conn, RBRGen3DateTime *time);
+/**
+ * \brief Open a serial port, and print why if it fails.
+ *
+ * \return the port's file descriptor, or -1
+ */
+int openSerialPort(const char *devicePath);
 
-RBRGen3Error gen3InstrumentSleep(const RBRGen3 *conn, RBRGen3DateTime time);
+/**
+ * \brief Open the instrument on a serial port with the Gen3 API.
+ *
+ * \a fd and \a buffers are used until RBRGen3_close().
+ *
+ * \return what RBRGen3_open() does; prints nothing
+ */
+RBRGen3Error openGen3(RBRGen3 *conn, int *fd, Buffers *buffers);
 
-RBRGen3Error gen3InstrumentRead(const RBRGen3 *conn, void *data, int32_t *size);
+/** \brief Open the instrument on a serial port with the Gen4 API, as openGen3() does. */
+RBRGen4Error openGen4(RBRGen4 *conn, int *fd, Buffers *buffers);
 
-RBRGen3Error gen3InstrumentWrite(const RBRGen3 *conn, const void *const data, int32_t size);
+/** \brief Print "Failed to <action>" and why, to stderr. */
+void printGen3Error(const RBRGen3 *conn, RBRGen3Error err, const char *action);
 
-RBRGen4Error gen4InstrumentTime(const RBRGen4 *conn, RBRGen4DateTime *time);
-
-RBRGen4Error gen4InstrumentSleep(const RBRGen4 *conn, RBRGen4DateTime time);
-
-RBRGen4Error gen4InstrumentRead(const RBRGen4 *conn, void *data, int32_t *size);
-
-RBRGen4Error gen4InstrumentWrite(const RBRGen4 *conn, const void *const data, int32_t size);
+/** \brief Print "Failed to <action>" and why, to stderr. */
+void printGen4Error(const RBRGen4 *conn, RBRGen4Error err, const char *action);
 
 #ifdef __cplusplus
 }

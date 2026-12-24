@@ -198,6 +198,17 @@ extern "C" {
     }
 
 /**
+ * \brief Declare an empty RBRGen4ChannelReferenceList named \a name over a
+ * buffer of \a size_ entries declared alongside it as `name##Buffer`.
+ */
+#define RBRGEN4_CHANNEL_REFERENCE_LIST_DECL(name, size_)             \
+    RBRGen4ChannelReference name##Buffer[size_];                     \
+    RBRGen4ChannelReferenceList name = (RBRGen4ChannelReferenceList) \
+    {                                                                \
+        .size = (size_), .len = 0, .references = name##Buffer        \
+    }
+
+/**
  * \brief Declare a sample named \a name with readings storage for \a size_ channels.
  */
 #define RBRGEN4_SAMPLE_DECL(name, size_)                               \
@@ -236,6 +247,39 @@ extern "C" {
 #define RBRGEN4_SCHEDULE_POOL_DECL(name, size_)         \
     RBRGen4Schedule name##Buffer[size_];                \
     RBRGen4SchedulePool name = (RBRGen4SchedulePool)    \
+    {                                                   \
+        .size = (size_), .len = 0, .pool = name##Buffer \
+    }
+
+/**
+ * \brief Declare an empty RBRGen4SubschedulePool named \a name over a
+ * buffer of \a size_ entries declared alongside it as `name##Buffer`.
+ */
+#define RBRGEN4_SUBSCHEDULE_POOL_DECL(name, size_)         \
+    RBRGen4Subschedule name##Buffer[size_];                \
+    RBRGen4SubschedulePool name = (RBRGen4SubschedulePool) \
+    {                                                      \
+        .size = (size_), .len = 0, .pool = name##Buffer    \
+    }
+
+/**
+ * \brief Declare an empty RBRGen4MessagePool named \a name over a
+ * buffer of \a size_ entries declared alongside it as `name##Buffer`.
+ */
+#define RBRGEN4_MESSAGE_POOL_DECL(name, size_)          \
+    RBRGen4Message name##Buffer[size_];                 \
+    RBRGen4MessagePool name = (RBRGen4MessagePool)      \
+    {                                                   \
+        .size = (size_), .len = 0, .pool = name##Buffer \
+    }
+
+/**
+ * \brief Declare an empty RBRGen4NotifierPool named \a name over a
+ * buffer of \a size_ entries declared alongside it as `name##Buffer`.
+ */
+#define RBRGEN4_NOTIFIER_POOL_DECL(name, size_)         \
+    RBRGen4Notifier name##Buffer[size_];                \
+    RBRGen4NotifierPool name = (RBRGen4NotifierPool)    \
     {                                                   \
         .size = (size_), .len = 0, .pool = name##Buffer \
     }
@@ -307,6 +351,15 @@ typedef struct TestIOBuffers {
     int32_t readBufferSize;
     /** \brief How far into the read buffer the instrument has read. */
     int32_t readBufferPos;
+    /**
+     * \brief How many reads past the end of the read buffer succeed with no
+     * data, as on a quiet link, before one fails.
+     *
+     * TestIOBuffers_init() sets it to 0, so that a test which reads more than
+     * it should fails at once. A test of a timeout sets it afterwards, to more
+     * reads than the timeout takes: a wait which never ends still fails.
+     */
+    int32_t idleReads;
     /** \brief The instrument under test will write back into this buffer. */
     char writeBuffer[TESTIOBUFFERS_WRITE_BUFFER_SIZE];
     /** \brief How far into the write buffer the instrument has written. */
@@ -337,6 +390,14 @@ typedef struct TestIOBuffers {
 void TestIOBuffers_init(TestIOBuffers *buffers, const char *readBuffer, int32_t readBufferSize);
 
 /**
+ * \brief The tests' read callback: hand over the test read buffer, as much of
+ * it as each read asks for.
+ *
+ * A test may call it from a read callback of its own.
+ */
+RBRGen4Error TestIOBuffers_read(const RBRGen4 *conn, void *data, int32_t *size);
+
+/**
  * \brief Get a string name for a boolean value.
  *
  * Enables the use of TEST_ASSERT_ENUM_EQ with boolean values.
@@ -345,6 +406,96 @@ void TestIOBuffers_init(TestIOBuffers *buffers, const char *readBuffer, int32_t 
  * \return a string name for the value
  */
 const char *bool_name(bool value);
+
+/**
+ * \brief A function which puts one string of the caller's in its command: a
+ * create, a delete or a post of one element of a pool, or a test's wrapper of
+ * a getter or setter which copies the string into the object's label, a list
+ * entry or a reference.
+ *
+ * \param [in] conn the instrument connection
+ * \param [in] label the string
+ * \return the function's result
+ */
+typedef RBRGen4Error TestLabelFunction(RBRGen4 *conn, const char *label);
+
+/**
+ * \brief Copy a test's string into a label array, `NULL` as an empty string,
+ * for a TestLabelFunction which wraps a getter or setter.
+ *
+ * \param [out] destination the array
+ * \param [in] label the string, or `NULL`
+ */
+#define TEST_COPY_LABEL(destination, label) \
+    snprintf((destination), sizeof(destination), "%s", (label) == NULL ? "" : (label))
+
+/**
+ * \brief Check that \a function refuses every label which does not name one
+ * element.
+ *
+ * `NULL`, an empty label, a label holding any character but a letter, a
+ * digit, `_` or `-` (a space, a carriage return, a line feed and a `/` among
+ * them), and `all` in any case, which the API reserves and matches without
+ * regard to case, must each be refused with #RBRGEN4_INVALID_PARAMETER_VALUE
+ * before anything is sent. Prints the first label which is not, if any.
+ *
+ * \param [in] conn the instrument connection
+ * \param [in,out] buffers the test I/O buffers
+ * \param [in] function the function under test
+ * \return whether every label was refused
+ */
+bool TestLabel_refusesAll(RBRGen4 *conn, TestIOBuffers *buffers, TestLabelFunction *function);
+
+/**
+ * \brief Check that \a function sends every label the API allows, such as
+ * `all_ctd`, `alltemps`, labels holding `-` and `_`, and one of
+ * #RBRGEN4_LABEL_NAME_MAX characters.
+ *
+ * Each is sent as `<command> <label>`, and answered with the same echo.
+ * Prints the first label which is not, if any.
+ *
+ * \param [in] conn the instrument connection
+ * \param [in,out] buffers the test I/O buffers
+ * \param [in] function the function under test
+ * \param [in] command the command before the label, such as `group create`
+ * \return whether every label was sent
+ */
+bool TestLabel_acceptsValid(RBRGen4 *conn, TestIOBuffers *buffers, TestLabelFunction *function,
+                            const char *command);
+
+/**
+ * \brief Check that \a function refuses a label or reference inside a value
+ * of its command (a list entry or a reference) when it holds a character
+ * which would split or end the command.
+ *
+ * A space, a carriage return, a line feed, any other control character, DEL
+ * and any byte from 0x80 on must each be refused with
+ * #RBRGEN4_INVALID_PARAMETER_VALUE before anything is sent. Prints the first
+ * value which is not, if any.
+ *
+ * \param [in] conn the instrument connection
+ * \param [in,out] buffers the test I/O buffers
+ * \param [in] function the function under test, which puts its argument in a value
+ * \return whether every value was refused
+ */
+bool TestValue_refusesNonTokens(RBRGen4 *conn, TestIOBuffers *buffers, TestLabelFunction *function);
+
+/**
+ * \brief Check that \a function sends every printable value: channel labels,
+ * aggregate channels, references, and the other printable characters (`all`,
+ * `/`, `|`, `=`), which the instrument refuses when they name no object.
+ *
+ * Each is sent as \a format with the value in place of its `%s`, and answered
+ * with the same echo. Prints the first value which is not, if any.
+ *
+ * \param [in] conn the instrument connection
+ * \param [in,out] buffers the test I/O buffers
+ * \param [in] function the function under test, which puts its argument in a value
+ * \param [in] format the command expected, without its terminator, with one `%s`
+ * \return whether every value was sent
+ */
+bool TestValue_sendsTokens(RBRGen4 *conn, TestIOBuffers *buffers, TestLabelFunction *function,
+                           const char *format);
 
 /**
  * \brief Declare a test function.

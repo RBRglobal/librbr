@@ -236,7 +236,7 @@ RBRGen3Error RBRGen3_getOutputFormat(RBRGen3 *conn, RBRGen3OutputFormat *outputF
             continue;
         }
 
-        for (int i = RBRGEN3_OUTFORMAT_NONE + 1; i <= RBRGEN3_MEMFORMAT_MAX; i <<= 1) {
+        for (int i = RBRGEN3_OUTFORMAT_NONE + 1; i <= RBRGEN3_OUTFORMAT_MAX; i <<= 1) {
             if (strcmp(RBRGen3OutputFormat_name(i), parameter.value) == 0) {
                 *outputFormat = i;
                 break;

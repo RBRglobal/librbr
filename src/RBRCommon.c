@@ -40,8 +40,8 @@ RBRCommonGeneration RBRCommonGeneration_fromFwType(int32_t fwType)
         return RBRCOMMON_LOGGER2;
     } else if ((fwType >= 104 && fwType <= 110) || (fwType >= 202 && fwType <= 205)) {
         return RBRCOMMON_LOGGER3;
-    } else if (fwType == 130 || fwType == 131 || fwType == 150) {
-        /* RBRsolo⁴/duet⁴ and Logger4 respectively. */
+    } else if (fwType == 130 || fwType == 131 || fwType == 150 || fwType == 206) {
+        /* The SL4 (RBRsolo⁴/duet⁴), the L4 and the SEN4 (RBRcoda⁴ OpH). */
         return RBRCOMMON_LOGGER4;
     } else {
         return RBRCOMMON_UNKNOWN_GENERATION;

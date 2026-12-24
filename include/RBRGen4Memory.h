@@ -154,9 +154,6 @@ typedef struct RBRGen4Dataset {
 
     /** \brief The total memory usage of the dataset in bytes. */
     int64_t byteCount;
-
-    /** \brief The numerical format used for data storage in this dataset. */
-    RBRGen4DataType dataType;
 } RBRGen4Dataset;
 
 /**
@@ -187,7 +184,8 @@ typedef struct RBRGen4DatasetPool {
  *
  * \command{dataset}
  *
- * Only the labels are populated: read the remaining parameters of a pool
+ * Only the labels are populated, and each entry's status reads as
+ * #RBRGEN4_UNKNOWN_DATASET_STATUS: read the remaining parameters of a pool
  * entry with RBRGen4_getDataset().
  *
  * \param [in] conn the instrument connection
@@ -198,8 +196,9 @@ typedef struct RBRGen4DatasetPool {
  * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
  * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
  * \return #RBRGEN4_HARDWARE_ERROR when the instrument reports a hardware error
- * \return #RBRGEN4_TRUNCATED when \a datasetPool cannot hold every reported dataset; the first
- *         RBRGen4DatasetPool.size are stored
+ * \return #RBRGEN4_TRUNCATED when \a datasetPool cannot hold every reported dataset, the first
+ *         RBRGen4DatasetPool.size being stored, or a dataset label is longer than
+ *         #RBRGEN4_LABEL_NAME_MAX, what fits being stored
  * \return #RBRGEN4_INVALID_PARAMETER_VALUE when \a datasetPool has no storage
  * \see RBRGen4_getDataset()
  */
@@ -256,20 +255,21 @@ RBRGen4Error RBRGen4_getDatasetMaxCount(RBRGen4 *conn, int32_t *maxCount);
  * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
  * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
  * \return #RBRGEN4_HARDWARE_ERROR when the dataset does not exist, or another hardware error occurs
- * \return #RBRGEN4_TRUNCATED when \a scheduleList cannot hold every reported schedule; the first
- *         RBRGen4LabelList.size are stored
- * \return #RBRGEN4_INVALID_PARAMETER_VALUE when the label is empty, or
- *         \a scheduleList is given without storage
+ * \return #RBRGEN4_TRUNCATED when \a scheduleList cannot hold every reported schedule, the first
+ *         RBRGen4LabelList.size being stored, or a schedule label is longer than
+ *         #RBRGEN4_LABEL_NAME_MAX, what fits being stored
+ * \return #RBRGEN4_INVALID_PARAMETER_VALUE when the label is empty or holds a character other than
+ *         a letter, a digit, `_` or `-`, or is `all` in any case, or \a scheduleList is given
+ *         without storage
  * \see RBRGen4_getDatasetPool()
  */
 RBRGen4Error RBRGen4_getDataset(RBRGen4 *conn, RBRGen4Dataset *dataset,
                                 RBRGen4LabelList *scheduleList);
 
 /**
- * \brief `dataset <dataset_label>/[<schedule_label>/]events` command
+ * \brief `dataset <dataset_label>/<schedule_label>/events` command
  * parameters.
  *
- * \see RBRGen4_getDatasetEventsBlock()
  * \see RBRGen4_getDatasetScheduleEventsBlock()
  */
 typedef struct RBRGen4DatasetEventsBlock {
@@ -312,27 +312,6 @@ typedef struct RBRGen4DatasetDataBlock {
 } RBRGen4DatasetDataBlock;
 
 /**
- * \brief Get the memory usage of all of a dataset's events, including
- * those not tied to any schedule.
- *
- * \command{dataset <dataset_label>/events}
- *
- * \param [in] conn the instrument connection
- * \param [in] dataset the dataset, selected by its label
- * \param [out] block the memory usage of the events block
- * \return #RBRGEN4_SUCCESS when the parameters are successfully read
- * \return #RBRGEN4_COMMAND_TOO_LONG when the command does not fit the command buffer
- * \return #RBRGEN4_TIMEOUT when a timeout occurs
- * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
- * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
- * \return #RBRGEN4_HARDWARE_ERROR when the dataset does not exist, or another hardware error occurs
- * \return #RBRGEN4_INVALID_PARAMETER_VALUE when the label is empty
- * \see RBRGen4DatasetEventsBlock
- */
-RBRGen4Error RBRGen4_getDatasetEventsBlock(RBRGen4 *conn, const RBRGen4Dataset *dataset,
-                                           RBRGen4DatasetEventsBlock *block);
-
-/**
  * \brief Get the memory usage of all of a dataset's metadata.
  *
  * \command{dataset <dataset_label>/meta}
@@ -346,15 +325,16 @@ RBRGen4Error RBRGen4_getDatasetEventsBlock(RBRGen4 *conn, const RBRGen4Dataset *
  * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
  * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
  * \return #RBRGEN4_HARDWARE_ERROR when the dataset does not exist, or another hardware error occurs
- * \return #RBRGEN4_INVALID_PARAMETER_VALUE when the label is empty
+ * \return #RBRGEN4_INVALID_PARAMETER_VALUE when the label is empty or holds a character other than
+ *         a letter, a digit, `_` or `-`, or is `all` in any case
  * \see RBRGen4DatasetMetaBlock
  */
 RBRGen4Error RBRGen4_getDatasetMetaBlock(RBRGen4 *conn, const RBRGen4Dataset *dataset,
                                          RBRGen4DatasetMetaBlock *block);
 
 /**
- * \brief Get the memory usage of one of a dataset's schedules, summed over
- * all of its block types.
+ * \brief Get the memory usage of one of a dataset's schedules: its sample
+ * data and events together.
  *
  * \command{dataset <dataset_label>/<schedule_label>}
  *
@@ -369,7 +349,8 @@ RBRGen4Error RBRGen4_getDatasetMetaBlock(RBRGen4 *conn, const RBRGen4Dataset *da
  * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
  * \return #RBRGEN4_HARDWARE_ERROR when the dataset or schedule does not exist, or another hardware
  *         error occurs
- * \return #RBRGEN4_INVALID_PARAMETER_VALUE when either label is empty
+ * \return #RBRGEN4_INVALID_PARAMETER_VALUE when either label is empty or holds a character other
+ *         than a letter, a digit, `_` or `-`, or is `all` in any case
  * \see RBRGen4DatasetScheduleBlock
  */
 RBRGen4Error RBRGen4_getDatasetScheduleBlock(RBRGen4 *conn, const RBRGen4Dataset *dataset,
@@ -392,7 +373,8 @@ RBRGen4Error RBRGen4_getDatasetScheduleBlock(RBRGen4 *conn, const RBRGen4Dataset
  * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
  * \return #RBRGEN4_HARDWARE_ERROR when the dataset or schedule does not exist, or another hardware
  *         error occurs
- * \return #RBRGEN4_INVALID_PARAMETER_VALUE when either label is empty
+ * \return #RBRGEN4_INVALID_PARAMETER_VALUE when either label is empty or holds a character other
+ *         than a letter, a digit, `_` or `-`, or is `all` in any case
  * \see RBRGen4DatasetEventsBlock
  */
 RBRGen4Error RBRGen4_getDatasetScheduleEventsBlock(RBRGen4 *conn, const RBRGen4Dataset *dataset,
@@ -416,7 +398,8 @@ RBRGen4Error RBRGen4_getDatasetScheduleEventsBlock(RBRGen4 *conn, const RBRGen4D
  * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
  * \return #RBRGEN4_HARDWARE_ERROR when the dataset or schedule does not exist, or another hardware
  *         error occurs
- * \return #RBRGEN4_INVALID_PARAMETER_VALUE when either label is empty
+ * \return #RBRGEN4_INVALID_PARAMETER_VALUE when either label is empty or holds a character other
+ *         than a letter, a digit, `_` or `-`, or is `all` in any case
  * \see RBRGen4DatasetDataBlock
  */
 RBRGen4Error RBRGen4_getDatasetScheduleDataBlock(RBRGen4 *conn, const RBRGen4Dataset *dataset,
@@ -436,7 +419,9 @@ RBRGen4Error RBRGen4_getDatasetScheduleDataBlock(RBRGen4 *conn, const RBRGen4Dat
  * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
  * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
  * \return #RBRGEN4_HARDWARE_ERROR when the dataset does not exist, or another hardware error occurs
- * \return #RBRGEN4_INVALID_PARAMETER_VALUE when the label is empty
+ * \return #RBRGEN4_INVALID_PARAMETER_VALUE when the label is NULL or empty, holds a character other
+ *         than a letter, a digit, `_` or `-`, or is `all` in any case, which the API reserves:
+ *         nothing is sent (use RBRGen4_deleteDatasetAll() to delete every one)
  * \see RBRGen4_deleteDatasetAll()
  */
 RBRGen4Error RBRGen4_deleteDataset(RBRGen4 *conn, const char *label);
@@ -545,10 +530,9 @@ typedef struct RBRGen4DownloadData {
 } RBRGen4DownloadData;
 
 /**
- * \brief `download <dataset_label>[/<schedule_label>]/events` command
+ * \brief `download <dataset_label>/<schedule_label>/events` command
  * parameters.
  *
- * \see RBRGen4_downloadDatasetEvents()
  * \see RBRGen4_downloadDatasetScheduleEvents()
  */
 typedef struct RBRGen4DownloadEvents {
@@ -616,7 +600,14 @@ typedef struct RBRGen4DownloadMeta {
  *
  * \command{download <dataset_label>/<schedule_label>/data}
  *
- * The transfer is checked against its trailing CRC before returning.
+ * The transfer is checked against its trailing CRC before returning. It may
+ * take any length of time: RBRGen4.commandTimeout bounds the wait for the
+ * instrument's reply, then the silence since the last byte of the transfer.
+ *
+ * The reply reports the offset it starts from. A late reply to an earlier
+ * download from another offset, one which timed out, is discarded with its
+ * data, and the reply to this one is awaited for RBRGen4.commandTimeout more.
+ * Nothing of it is stored in \a download.
  *
  * \param [in] conn the instrument connection
  * \param [in] dataset the dataset, selected by its label
@@ -626,13 +617,16 @@ typedef struct RBRGen4DownloadMeta {
  *                          are updated with what the instrument returned
  * \return #RBRGEN4_SUCCESS when the data is successfully read
  * \return #RBRGEN4_COMMAND_TOO_LONG when the command does not fit the command buffer
- * \return #RBRGEN4_TIMEOUT when a timeout occurs
+ * \return #RBRGEN4_TIMEOUT when a timeout occurs, or when nothing arrives for
+ *         RBRGen4.commandTimeout during the transfer
  * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
  * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
- * \return #RBRGEN4_INVALID_PARAMETER_VALUE when a label is empty, the unit is invalid, or the count
+ * \return #RBRGEN4_INVALID_PARAMETER_VALUE when a label is empty or holds a character other than a
+ *         letter, a digit, `_` or `-`, or is `all` in any case, the unit is invalid, or the count
  *         or offset is negative
  * \return #RBRGEN4_BUFFER_TOO_SMALL when the response byte count exceeds the buffer capacity
- * \return #RBRGEN4_CHECKSUM_ERROR when the transfer fails its CRC check
+ * \return #RBRGEN4_CHECKSUM_ERROR when the transfer fails its CRC check, or its size was damaged on
+ *         the link
  * \return #RBRGEN4_HARDWARE_ERROR when the dataset or schedule does not exist, or another hardware
  *         error occurs
  */
@@ -641,35 +635,11 @@ RBRGen4Error RBRGen4_downloadDatasetScheduleData(RBRGen4 *conn, const RBRGen4Dat
                                                  RBRGen4DownloadData *download);
 
 /**
- * \brief Download a dataset's events, including those not tied to any
- * schedule.
- *
- * \command{download <dataset_label>/events}
- *
- * \param [in] conn the instrument connection
- * \param [in] dataset the dataset, selected by its label
- * \param [in,out] download the download request: the caller populates the unit, count, offset, and
- *                          buffer fields to say what to transfer and where to put it; the counts
- *                          are updated with what the instrument returned
- * \return #RBRGEN4_SUCCESS when the data is successfully read
- * \return #RBRGEN4_COMMAND_TOO_LONG when the command does not fit the command buffer
- * \return #RBRGEN4_TIMEOUT when a timeout occurs
- * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
- * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
- * \return #RBRGEN4_INVALID_PARAMETER_VALUE when the label is empty, the unit is invalid, or the
- *         count or offset is negative
- * \return #RBRGEN4_BUFFER_TOO_SMALL when the response byte count exceeds the buffer capacity
- * \return #RBRGEN4_CHECKSUM_ERROR when the transfer fails its CRC check
- * \return #RBRGEN4_HARDWARE_ERROR when the dataset does not exist, or another hardware error occurs
- * \see RBRGen4_downloadDatasetScheduleEvents()
- */
-RBRGen4Error RBRGen4_downloadDatasetEvents(RBRGen4 *conn, const RBRGen4Dataset *dataset,
-                                           RBRGen4DownloadEvents *download);
-
-/**
  * \brief Download part of one schedule's events within a dataset.
  *
  * \command{download <dataset_label>/<schedule_label>/events}
+ *
+ * Timed and checked as RBRGen4_downloadDatasetScheduleData() is.
  *
  * \param [in] conn the instrument connection
  * \param [in] dataset the dataset, selected by its label
@@ -679,16 +649,18 @@ RBRGen4Error RBRGen4_downloadDatasetEvents(RBRGen4 *conn, const RBRGen4Dataset *
  *                          are updated with what the instrument returned
  * \return #RBRGEN4_SUCCESS when the data is successfully read
  * \return #RBRGEN4_COMMAND_TOO_LONG when the command does not fit the command buffer
- * \return #RBRGEN4_TIMEOUT when a timeout occurs
+ * \return #RBRGEN4_TIMEOUT when a timeout occurs, or when nothing arrives for
+ *         RBRGen4.commandTimeout during the transfer
  * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
  * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
- * \return #RBRGEN4_INVALID_PARAMETER_VALUE when a label is empty, the unit is invalid, or the count
+ * \return #RBRGEN4_INVALID_PARAMETER_VALUE when a label is empty or holds a character other than a
+ *         letter, a digit, `_` or `-`, or is `all` in any case, the unit is invalid, or the count
  *         or offset is negative
  * \return #RBRGEN4_BUFFER_TOO_SMALL when the response byte count exceeds the buffer capacity
- * \return #RBRGEN4_CHECKSUM_ERROR when the transfer fails its CRC check
+ * \return #RBRGEN4_CHECKSUM_ERROR when the transfer fails its CRC check, or its size was damaged on
+ *         the link
  * \return #RBRGEN4_HARDWARE_ERROR when the dataset or schedule does not exist, or another hardware
  *         error occurs
- * \see RBRGen4_downloadDatasetEvents()
  */
 RBRGen4Error RBRGen4_downloadDatasetScheduleEvents(RBRGen4 *conn, const RBRGen4Dataset *dataset,
                                                    const char *scheduleLabel,
@@ -699,6 +671,8 @@ RBRGen4Error RBRGen4_downloadDatasetScheduleEvents(RBRGen4 *conn, const RBRGen4D
  *
  * \command{download <dataset_label>/meta}
  *
+ * Timed and checked as RBRGen4_downloadDatasetScheduleData() is.
+ *
  * \param [in] conn the instrument connection
  * \param [in] dataset the dataset, selected by its label
  * \param [in,out] download the download request: the caller populates the count, offset, and buffer
@@ -706,13 +680,16 @@ RBRGen4Error RBRGen4_downloadDatasetScheduleEvents(RBRGen4 *conn, const RBRGen4D
  *                          updated with what the instrument returned
  * \return #RBRGEN4_SUCCESS when the data is successfully read
  * \return #RBRGEN4_COMMAND_TOO_LONG when the command does not fit the command buffer
- * \return #RBRGEN4_TIMEOUT when a timeout occurs
+ * \return #RBRGEN4_TIMEOUT when a timeout occurs, or when nothing arrives for
+ *         RBRGen4.commandTimeout during the transfer
  * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
  * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
- * \return #RBRGEN4_INVALID_PARAMETER_VALUE when the label is empty or the count or offset is
+ * \return #RBRGEN4_INVALID_PARAMETER_VALUE when the label is empty or holds a character other than
+ *         a letter, a digit, `_` or `-`, or is `all` in any case, or the count or offset is
  *         negative
  * \return #RBRGEN4_BUFFER_TOO_SMALL when the response byte count exceeds the buffer capacity
- * \return #RBRGEN4_CHECKSUM_ERROR when the transfer fails its CRC check
+ * \return #RBRGEN4_CHECKSUM_ERROR when the transfer fails its CRC check, or its size was damaged on
+ *         the link
  * \return #RBRGEN4_HARDWARE_ERROR when the dataset does not exist, or another hardware error occurs
  */
 RBRGen4Error RBRGen4_downloadDatasetMeta(RBRGen4 *conn, const RBRGen4Dataset *dataset,

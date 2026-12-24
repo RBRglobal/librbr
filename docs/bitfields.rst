@@ -4,7 +4,8 @@
 Working with Bit Fields
 =======================
 
-There are a few Gen3 settings
+This page applies to the Gen3 API only.
+There are a few settings
 where the instrument will self-report
 which options are available
 depending on the factory configuration
@@ -43,5 +44,5 @@ And to check if a specific format is supported, e.g., ``caltext03``:
    RBRGen3OutputFormat outputFormats;
    RBRGen3_getAvailableOutputFormats(conn, &outputFormats);
    if (outputFormats & RBRGEN3_OUTFORMAT_CALTEXT03) {
-       ...
+       /* The instrument supports it. */
    }

@@ -222,6 +222,9 @@ TEST_LOGGER4(getDatasetPool)
         TEST_ASSERT_EQ(tests[i].expectedLen, actual.len, "%" PRId32);
         for (int32_t dataset = 0; dataset < actual.len; dataset++) {
             TEST_ASSERT_STR_EQ(tests[i].expectedLabels[dataset], actual.pool[dataset].label);
+            /* The pool reports labels alone: a status not read is not `open`. */
+            TEST_ASSERT_ENUM_EQ(
+                RBRGEN4_UNKNOWN_DATASET_STATUS, actual.pool[dataset].status, RBRGen4DatasetStatus);
         }
     }
 
@@ -236,6 +239,8 @@ TEST_LOGGER4(getDatasetPool)
     TEST_ASSERT_EQ(2, shortPool.len, "%" PRId32);
     TEST_ASSERT_STR_EQ("d1", shortPool.pool[0].label);
     TEST_ASSERT_STR_EQ("d2", shortPool.pool[1].label);
+    TEST_ASSERT_ENUM_EQ(
+        RBRGEN4_UNKNOWN_DATASET_STATUS, shortPool.pool[1].status, RBRGen4DatasetStatus);
 
     return true;
 }
@@ -289,6 +294,30 @@ TEST_LOGGER4(datasetPoolRejectsMissingStorage)
     return true;
 }
 
+/* A schedule label longer than an entry keeps what fits, and the rest of the
+ * list is still read. */
+TEST_LOGGER4(datasetScheduleLabelTooLong)
+{
+    RBRGen4Dataset dataset = {
+        .label = "d1",
+    };
+    RBRGEN4_LABEL_LIST_DECL(scheduleList, 2);
+
+    TestIOBuffers_init(buffers,
+                       "dataset d1 status=closed schedulelist=s_abcdefghijklmnopqrstuvwxyz0123|s_b"
+                       " bytecount=5604" RESPONSE_TERMINATOR,
+                       0);
+
+    RBRGen4Error err = RBRGen4_getDataset(conn, &dataset, &scheduleList);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_TRUNCATED, err, RBRGen4Error);
+    TEST_ASSERT_EQ(2, scheduleList.len, "%" PRId32);
+    TEST_ASSERT_STR_EQ("s_abcdefghijklmnopqrstuvwxyz012", scheduleList.labels[0]);
+    TEST_ASSERT_STR_EQ("s_b", scheduleList.labels[1]);
+    TEST_ASSERT_EQ((int64_t) 5604, dataset.byteCount, "%" PRId64);
+
+    return true;
+}
+
 TEST_LOGGER4(getDatasetCount)
 {
     int32_t count = -1;
@@ -321,47 +350,44 @@ TEST_LOGGER4(getDataset)
 {
     GetDatasetTest tests[] = {
         {
-            .response = "dataset d1 status=closed schedulelist=s_cont bytecount=5604"
-                        " datatype=float64" RESPONSE_TERMINATOR,
-            .expectedError = RBRGEN4_SUCCESS,
-            .expected =
-                {
-                    .label = "d1",
-                    .status = RBRGEN4_DATASET_STATUS_CLOSED,
-                    .byteCount = 5604LL,
-                    .dataType = RBRGEN4_DATA_TYPE_FLOAT64,
-                },
-            .expectedScheduleCount = 1,
-            .expectedScheduleList = {"s_cont"},
-        },
-        {
-            .response = "dataset d1 status=open schedulelist=tides_schedule|DO_schedule"
-                        " bytecount=3749498 datatype=float32" RESPONSE_TERMINATOR,
+            .response =
+                "dataset d1 status=open schedulelist=sch_1 bytecount=1102" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
             .expected =
                 {
                     .label = "d1",
                     .status = RBRGEN4_DATASET_STATUS_OPEN,
+                    .byteCount = 1102LL,
+                },
+            .expectedScheduleCount = 1,
+            .expectedScheduleList = {"sch_1"},
+        },
+        {
+            .response = "dataset d1 status=closed schedulelist=tides_schedule|DO_schedule"
+                        " bytecount=3749498" RESPONSE_TERMINATOR,
+            .expectedError = RBRGEN4_SUCCESS,
+            .expected =
+                {
+                    .label = "d1",
+                    .status = RBRGEN4_DATASET_STATUS_CLOSED,
                     .byteCount = 3749498LL,
-                    .dataType = RBRGEN4_DATA_TYPE_FLOAT32,
                 },
             .expectedScheduleCount = 2,
             .expectedScheduleList = {"tides_schedule", "DO_schedule"},
         },
-        /* Values the library does not model parse to the unknown members. */
+        /* A value the library does not model parses to the unknown member. */
         {
-            .response = "dataset d1 status=bogus schedulelist=s_cont bytecount=0"
-                        " datatype=bogus" RESPONSE_TERMINATOR,
+            .response =
+                "dataset d1 status=bogus schedulelist=sch_1 bytecount=0" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
             .expected =
                 {
                     .label = "d1",
                     .status = RBRGEN4_UNKNOWN_DATASET_STATUS,
                     .byteCount = 0LL,
-                    .dataType = RBRGEN4_UNKNOWN_DATA_TYPE,
                 },
             .expectedScheduleCount = 1,
-            .expectedScheduleList = {"s_cont"},
+            .expectedScheduleList = {"sch_1"},
         },
         /* A dataset which does not exist is a hardware error. */
         {
@@ -372,7 +398,6 @@ TEST_LOGGER4(getDataset)
                     .label = "d1",
                     .status = RBRGEN4_UNKNOWN_DATASET_STATUS,
                     .byteCount = 0LL,
-                    .dataType = RBRGEN4_UNKNOWN_DATA_TYPE,
                 },
             .expectedScheduleCount = 0,
             .expectedScheduleList = {NULL},
@@ -398,7 +423,6 @@ TEST_LOGGER4(getDataset)
                                scheduleList.labels[schedule]);
         }
         TEST_ASSERT_EQ(tests[i].expected.byteCount, actual.byteCount, "%" PRId64);
-        TEST_ASSERT_ENUM_EQ(tests[i].expected.dataType, actual.dataType, RBRGen4DataType);
     }
 
     /* An empty label is refused before the command. */
@@ -414,13 +438,13 @@ TEST_LOGGER4(getDataset)
     RBRGen4Dataset unlisted = {
         .label = "d1",
     };
-    TestIOBuffers_init(buffers,
-                       "dataset d1 status=closed schedulelist=s_cont"
-                       " bytecount=5604 datatype=float64" RESPONSE_TERMINATOR,
-                       0);
+    TestIOBuffers_init(
+        buffers,
+        "dataset d1 status=closed schedulelist=sch_1 bytecount=1144" RESPONSE_TERMINATOR,
+        0);
     err = RBRGen4_getDataset(conn, &unlisted, NULL);
     TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
-    TEST_ASSERT_EQ((int64_t) 5604, unlisted.byteCount, "%" PRId64);
+    TEST_ASSERT_EQ((int64_t) 1144, unlisted.byteCount, "%" PRId64);
 
     /* A schedule list which does not fit is truncated and reported. */
     RBRGen4Dataset overfull = {
@@ -430,7 +454,7 @@ TEST_LOGGER4(getDataset)
     TestIOBuffers_init(buffers,
                        "dataset d1 status=closed"
                        " schedulelist=tides_schedule|DO_schedule"
-                       " bytecount=5604 datatype=float64" RESPONSE_TERMINATOR,
+                       " bytecount=3749498" RESPONSE_TERMINATOR,
                        0);
     err = RBRGen4_getDataset(conn, &overfull, &shortList);
     TEST_ASSERT_ENUM_EQ(RBRGEN4_TRUNCATED, err, RBRGen4Error);
@@ -448,55 +472,6 @@ typedef struct GetBlockTest {
     int64_t expectedByteCount;
     int64_t expectedOtherCount;
 } GetBlockTest;
-
-TEST_LOGGER4(getDatasetEventsBlock)
-{
-    GetBlockTest tests[] = {
-        {
-            .scheduleLabel = NULL,
-            .command = "dataset d1/events" COMMAND_TERMINATOR,
-            .response = "dataset d1/events bytecount=120 eventcount=5" RESPONSE_TERMINATOR,
-            .expectedError = RBRGEN4_SUCCESS,
-            .expectedByteCount = 120,
-            .expectedOtherCount = 5,
-        },
-        /* A dataset with no events reports zero counts. */
-        {
-            .scheduleLabel = NULL,
-            .command = "dataset d1/events" COMMAND_TERMINATOR,
-            .response = "dataset d1/events bytecount=0 eventcount=0" RESPONSE_TERMINATOR,
-            .expectedError = RBRGEN4_SUCCESS,
-            .expectedByteCount = 0,
-            .expectedOtherCount = 0,
-        },
-        {
-            .scheduleLabel = NULL,
-            .command = "dataset d1/events" COMMAND_TERMINATOR,
-            .response = "ERR-304 dataset not found: 'd1'" RESPONSE_TERMINATOR,
-            .expectedError = RBRGEN4_HARDWARE_ERROR,
-            .expectedByteCount = 0,
-            .expectedOtherCount = 0,
-        },
-        {0},
-    };
-
-    RBRGen4Error err;
-    RBRGen4Dataset dataset = {
-        .label = "d1",
-    };
-    RBRGen4DatasetEventsBlock block;
-
-    for (int i = 0; tests[i].command != NULL; i++) {
-        TestIOBuffers_init(buffers, tests[i].response, 0);
-        err = RBRGen4_getDatasetEventsBlock(conn, &dataset, &block);
-        TEST_ASSERT_ENUM_EQ(tests[i].expectedError, err, RBRGen4Error);
-        TEST_ASSERT_STR_EQ(tests[i].command, buffers->writeBuffer);
-        TEST_ASSERT_EQ(tests[i].expectedByteCount, block.byteCount, "%" PRId64);
-        TEST_ASSERT_EQ(tests[i].expectedOtherCount, block.eventCount, "%" PRId64);
-    }
-
-    return true;
-}
 
 TEST_LOGGER4(getDatasetMetaBlock)
 {
@@ -732,6 +707,69 @@ TEST_LOGGER4(deleteDatasetAll)
     return true;
 }
 
+/* `all`, in any case, names every dataset, and deleting it formats the
+ * storage; a space would send several labels. Deleting one dataset refuses
+ * both before the command. */
+TEST_LOGGER4(deleteDatasetReservedLabel)
+{
+    TEST_ASSERT(TestLabel_refusesAll(conn, buffers, RBRGen4_deleteDataset));
+    TEST_ASSERT(TestLabel_acceptsValid(conn, buffers, RBRGen4_deleteDataset, "dataset delete"));
+
+    return true;
+}
+
+/* A dataset path is built from labels: a dataset or schedule label holding a
+ * character a label cannot, such as a `/`, a space, or a carriage return or
+ * line feed, which would end the command, is refused before anything is
+ * sent, and so is `all` in any case, which names no dataset or schedule. */
+TEST_LOGGER4(datasetPathRefusesNonLabels)
+{
+    static const char *const labels[] = {"", "d1\r", "d1\n", "d 1", "d1/s1", "all", "ALL"};
+    char data[8];
+
+    for (size_t i = 0; i < sizeof(labels) / sizeof(labels[0]); ++i) {
+        RBRGen4Dataset dataset;
+        snprintf(dataset.label, sizeof(dataset.label), "%s", labels[i]);
+        RBRGen4Dataset good = {
+            .label = "d1",
+        };
+        RBRGen4DatasetMetaBlock meta;
+        RBRGen4DatasetScheduleBlock schedule;
+        RBRGen4DownloadMeta downloadMeta = {
+            .count = 8,
+            .start = 0,
+            .data = data,
+            .dataSize = sizeof(data),
+        };
+        RBRGen4DownloadData downloadData = {
+            .unit = RBRGEN4_DOWNLOAD_DATA_UNIT_BYTES,
+            .count = 8,
+            .start = 0,
+            .data = data,
+            .dataSize = sizeof(data),
+        };
+        TestIOBuffers_init(buffers, "", 0);
+        const RBRGen4Error errs[] = {
+            RBRGen4_getDataset(conn, &dataset, NULL),
+            RBRGen4_getDatasetMetaBlock(conn, &dataset, &meta),
+            RBRGen4_getDatasetScheduleBlock(conn, &dataset, "s1", &schedule),
+            RBRGen4_getDatasetScheduleBlock(conn, &good, labels[i], &schedule),
+            RBRGen4_downloadDatasetMeta(conn, &dataset, &downloadMeta),
+            RBRGen4_downloadDatasetScheduleData(conn, &good, labels[i], &downloadData),
+        };
+
+        for (size_t e = 0; e < sizeof(errs) / sizeof(errs[0]); ++e) {
+            if (errs[e] != RBRGEN4_INVALID_PARAMETER_VALUE) {
+                printf(" label %d, call %d: %s", (int) i, (int) e, RBRGen4Error_name(errs[e]));
+                return false;
+            }
+        }
+        TEST_ASSERT_STR_EQ("", buffers->writeBuffer);
+    }
+
+    return true;
+}
+
 TEST_LOGGER4(downloadDatasetScheduleData)
 {
     RBRGen4Error err;
@@ -838,33 +876,434 @@ TEST_LOGGER4(downloadDatasetScheduleData)
     return true;
 }
 
-TEST_LOGGER4(downloadDatasetEvents)
+/** \brief The echo downloadLargeRead() serves before its transfer. */
+static const char *downloadLargeEcho;
+/** \brief How much of #downloadLargeEcho downloadLargeRead() has served. */
+static size_t downloadLargeEchoPos;
+/** \brief How many transfer bytes downloadLargeRead() has served. */
+static int64_t downloadLargeServed;
+
+/**
+ * \brief A read callback serving #downloadLargeEcho, then zero bytes for as
+ * long as they are asked for, as an instrument sending a large transfer
+ * would, counting them in #downloadLargeServed.
+ */
+static RBRGen4Error downloadLargeRead(const RBRGen4 *conn, void *data, int32_t *size)
 {
-    RBRGen4Error err;
+    (void) conn;
+    size_t echoLeft = strlen(downloadLargeEcho) - downloadLargeEchoPos;
+    if (echoLeft > 0) {
+        if ((size_t) *size > echoLeft) {
+            *size = (int32_t) echoLeft;
+        }
+        memcpy(data, downloadLargeEcho + downloadLargeEchoPos, (size_t) *size);
+        downloadLargeEchoPos += (size_t) *size;
+        return RBRGEN4_SUCCESS;
+    }
+
+    memset(data, 0, (size_t) *size);
+    downloadLargeServed += *size;
+    return RBRGEN4_SUCCESS;
+}
+
+/* The echo's bytecount is an integer64: a transfer past 2 GiB is read whole,
+ * whatever the width of long, so a buffer too small for it drains all of it,
+ * CRC included, and leaves nothing on the link for the next command. */
+TEST_LOGGER4(downloadDatasetScheduleDataPast2GiB)
+{
+    char data[16];
     RBRGen4Dataset dataset = {
         .label = "d1",
     };
-    char data[24];
-
-    /* A whole-dataset transfer measured in events. */
-    const char *response =
-        "download d1/events eventcount=2 eventstart=0 bytecount=16" RESPONSE_TERMINATOR
-        "EVENTDATA0123456\xb8\x0d";
-    RBRGen4DownloadEvents download = {
-        .unit = RBRGEN4_DOWNLOAD_EVENTS_UNIT_EVENTS,
-        .count = 2,
+    RBRGen4DownloadData download = {
+        .unit = RBRGEN4_DOWNLOAD_DATA_UNIT_SAMPLES,
+        .count = 100000000,
         .start = 0,
         .data = data,
         .dataSize = sizeof(data),
     };
+
+    RBRGen4ReadCallback savedRead = conn->environment.read;
+    conn->environment.read = downloadLargeRead;
+    downloadLargeEcho = "download d1/s_cont/data samplecount=100000000 samplestart=0 "
+                        "bytecount=3000000000" RESPONSE_TERMINATOR;
+    downloadLargeEchoPos = 0;
+    downloadLargeServed = 0;
+    TestIOBuffers_init(buffers, "", 0);
+    RBRGen4Error err = RBRGen4_downloadDatasetScheduleData(conn, &dataset, "s_cont", &download);
+    conn->environment.read = savedRead;
+
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_BUFFER_TOO_SMALL, err, RBRGen4Error);
+    TEST_ASSERT_EQ(INT64_C(3000000000), download.byteCount, "%" PRId64);
+    TEST_ASSERT_EQ(INT64_C(3000000002), downloadLargeServed, "%" PRId64);
+
+    return true;
+}
+
+/** \brief The clock of the download timing tests, which only their read callback moves. */
+static RBRGen4DateTime downloadClock;
+/** \brief How long each read of the download timing tests takes. */
+static RBRGen4DateTime downloadReadTime;
+/** \brief How many reads downloadSlowRead() has made. */
+static int32_t downloadReads;
+
+static RBRGen4Error downloadTime(const RBRGen4 *conn, RBRGen4DateTime *time)
+{
+    (void) conn;
+    *time = downloadClock;
+    return RBRGEN4_SUCCESS;
+}
+
+/**
+ * \brief A read callback over a slow link: each read takes #downloadReadTime,
+ * and hands over a download's echo whole, then one byte of the transfer every
+ * other read and nothing in between.
+ */
+static RBRGen4Error downloadSlowRead(const RBRGen4 *conn, void *data, int32_t *size)
+{
+    TestIOBuffers *buffers = (TestIOBuffers *) RBRGen4_getUserData(conn);
+    const char *next = buffers->readBuffer + buffers->readBufferPos;
+
+    downloadClock += downloadReadTime;
+    if (strncmp(next, "download ", 9) == 0) {
+        *size = (int32_t) (strstr(next, RESPONSE_TERMINATOR) - next) +
+                (int32_t) strlen(RESPONSE_TERMINATOR);
+    } else if (buffers->readBufferPos < buffers->readBufferSize && ++downloadReads % 2 != 0) {
+        *size = 0;
+        return RBRGEN4_SUCCESS;
+    } else {
+        *size = 1;
+    }
+    return TestIOBuffers_read(conn, data, size);
+}
+
+/**
+ * \brief Download sample data over the slow link, with a command timeout of a
+ * second.
+ *
+ * \param [in] readTime how long each read takes, in milliseconds
+ * \param [in,out] download the download request
+ */
+static RBRGen4Error downloadSlowly(RBRGen4 *conn, RBRGen4DateTime readTime,
+                                   RBRGen4DownloadData *download)
+{
+    RBRGen4Dataset dataset = {
+        .label = "d1",
+    };
+    RBRGen4Environment saved = conn->environment;
+    RBRGen4DateTime savedCommandTimeout = conn->commandTimeout;
+
+    downloadClock = 0;
+    downloadReadTime = readTime;
+    downloadReads = 0;
+    conn->environment.time = downloadTime;
+    conn->environment.read = downloadSlowRead;
+    conn->commandTimeout = 1000;
+
+    RBRGen4Error err = RBRGen4_downloadDatasetScheduleData(conn, &dataset, "s_cont", download);
+
+    conn->environment = saved;
+    conn->commandTimeout = savedCommandTimeout;
+
+    return err;
+}
+
+/* An echo damaged on the link may report a negative count: nothing is written
+ * to the caller's buffer, and the request can be made again. */
+TEST_LOGGER4(downloadNegativeByteCount)
+{
+    RBRGen4Dataset dataset = {.label = "d1"};
+    uint8_t data[8] = {0};
+    RBRGen4DownloadData download = {
+        .unit = RBRGEN4_DOWNLOAD_DATA_UNIT_BYTES,
+        .count = 8,
+        .start = 0,
+        .data = data,
+        .dataSize = sizeof(data),
+    };
+
+    TestIOBuffers_init(buffers,
+                       "download d1/s_cont/data bytecount=-8 bytestart=0" RESPONSE_TERMINATOR
+                       "abcdefgh",
+                       0);
+    RBRGen4Error err = RBRGen4_downloadDatasetScheduleData(conn, &dataset, "s_cont", &download);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_CHECKSUM_ERROR, err, RBRGen4Error);
+    TEST_ASSERT_EQ((int64_t) 8, download.count, "%" PRIi64);
+    TEST_ASSERT_EQ((int64_t) 0, download.byteCount, "%" PRIi64);
+    TEST_ASSERT_EQ(0, data[0], "%d");
+
+    /* The transfer is still in the buffer the next test would read from. */
+    RBRGen4_resetResponseBuffer(conn);
+
+    return true;
+}
+
+/* A download which stalls times out once the command timeout has passed since
+ * its last byte: in the data, in the CRC, and while a transfer too large for
+ * the caller's buffer is drained. */
+TEST_LOGGER4(downloadStalls)
+{
+    static const char *const responses[] = {
+        "download d1/s_cont/data bytecount=8 bytestart=0" RESPONSE_TERMINATOR,
+        "download d1/s_cont/data bytecount=8 bytestart=0" RESPONSE_TERMINATOR "AAA",
+        "download d1/s_cont/data bytecount=8 bytestart=0" RESPONSE_TERMINATOR "AAAAAAAA\x25",
+    };
+    char data[8];
+
+    for (size_t i = 0; i < sizeof(responses) / sizeof(responses[0]); ++i) {
+        for (int64_t dataSize = 4; dataSize <= 8; dataSize += 4) {
+            RBRGen4DownloadData download = {
+                .unit = RBRGEN4_DOWNLOAD_DATA_UNIT_BYTES,
+                .count = 8,
+                .start = 0,
+                .data = data,
+                .dataSize = dataSize,
+            };
+            TestIOBuffers_init(buffers, responses[i], 0);
+            buffers->idleReads = 100;
+            RBRGen4Error err = downloadSlowly(conn, 100, &download);
+            TEST_ASSERT_ENUM_EQ(RBRGEN4_TIMEOUT, err, RBRGen4Error);
+            TEST_ASSERT_EQ(buffers->readBufferSize, buffers->readBufferPos, "%" PRId32);
+            /* Eleven reads of 100ms: the first past the timeout. */
+            TEST_ASSERT_EQ(100 - 11, buffers->idleReads, "%" PRId32);
+        }
+    }
+
+    return true;
+}
+
+/* The timeout is on the silence, not on the transfer: a byte every 800ms is a
+ * slow download, not a stalled one, though the whole takes eight times the
+ * timeout. A read which returns nothing in between is not an error. */
+TEST_LOGGER4(downloadSlow)
+{
+    const char *response =
+        "download d1/s_cont/data bytecount=8 bytestart=0" RESPONSE_TERMINATOR "AAAAAAAA\x25\x94";
+    char data[8];
+    RBRGen4DownloadData download = {
+        .unit = RBRGEN4_DOWNLOAD_DATA_UNIT_BYTES,
+        .count = 8,
+        .start = 0,
+        .data = data,
+        .dataSize = sizeof(data),
+    };
+
     TestIOBuffers_init(buffers, response, 0);
-    err = RBRGen4_downloadDatasetEvents(conn, &dataset, &download);
+    RBRGen4Error err = downloadSlowly(conn, 400, &download);
     TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
-    TEST_ASSERT_STR_EQ("download d1/events eventcount=2 eventstart=0" COMMAND_TERMINATOR,
+    TEST_ASSERT(memcmp(data, "AAAAAAAA", 8) == 0);
+    TEST_ASSERT(downloadClock > (RBRGen4DateTime) 8 * 1000);
+
+    download.dataSize = 4;
+    TestIOBuffers_init(buffers, response, 0);
+    err = downloadSlowly(conn, 400, &download);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_BUFFER_TOO_SMALL, err, RBRGen4Error);
+    TEST_ASSERT_EQ(buffers->readBufferSize, buffers->readBufferPos, "%" PRId32);
+
+    return true;
+}
+
+/** \brief A late reply: the data from 0, with a line's end, a null and what
+ * could start a line in it, and any CRC. */
+#define LATE_DOWNLOAD \
+    "download d1/s_cont/data bytecount=8 bytestart=0" RESPONSE_TERMINATOR "ab\r\n\0cd\n\x01\x02"
+/** \brief The reply to the request those tests make. */
+#define RIGHT_DOWNLOAD \
+    "download d1/s_cont/data bytecount=8 bytestart=8" RESPONSE_TERMINATOR "AAAAAAAA\x25\x94"
+
+/**
+ * \brief Request the eight bytes from 8 and check that they are what is
+ * returned, that the command was sent once, and that all \a size bytes of
+ * \a response were read, over a fast link and over a slow one.
+ */
+static bool test_downloadAfterLate(RBRGen4 *conn, TestIOBuffers *buffers, const char *response,
+                                   int32_t size)
+{
+    /* All in one read, then as downloadSlowRead() hands them over: at 400ms a
+     * read, each late transfer takes far longer than the timeout. */
+    for (int32_t slow = 0; slow < 2; ++slow) {
+        char data[8] = {0};
+        RBRGen4DownloadData download = {
+            .unit = RBRGEN4_DOWNLOAD_DATA_UNIT_BYTES,
+            .count = 8,
+            .start = 8,
+            .data = data,
+            .dataSize = sizeof(data),
+        };
+        RBRGen4Dataset dataset = {
+            .label = "d1",
+        };
+        TestIOBuffers_init(buffers, response, size);
+        RBRGen4Error err =
+            slow ? downloadSlowly(conn, 400, &download)
+                 : RBRGen4_downloadDatasetScheduleData(conn, &dataset, "s_cont", &download);
+        TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+        TEST_ASSERT(memcmp(data, "AAAAAAAA", 8) == 0);
+        TEST_ASSERT_EQ(INT64_C(8), download.byteCount, "%" PRId64);
+        TEST_ASSERT_EQ(size, buffers->readBufferPos, "%" PRId32);
+        TEST_ASSERT_EQ(conn->responseBufferLength, conn->lastResponseLength, "%" PRId32);
+        TEST_ASSERT_STR_EQ("download d1/s_cont/data bytecount=8 bytestart=8" COMMAND_TERMINATOR,
+                           buffers->writeBuffer);
+    }
+
+    return true;
+}
+
+/* A download which timed out may still be answered while the next one waits,
+ * with the same path. Its echo reports the offset it was for, so its data is
+ * not taken for the data asked for: it is read off the link, and the reply
+ * behind it is found. */
+TEST_LOGGER4(downloadSkipsLateReply)
+{
+    static const char late[] = LATE_DOWNLOAD RIGHT_DOWNLOAD;
+    TEST_ASSERT(test_downloadAfterLate(conn, buffers, late, sizeof(late) - 1));
+
+    static const char lateTwice[] = LATE_DOWNLOAD LATE_DOWNLOAD RIGHT_DOWNLOAD;
+    TEST_ASSERT(test_downloadAfterLate(conn, buffers, lateTwice, sizeof(lateTwice) - 1));
+
+    /* An offset in another unit is not the one asked for, whatever its value. */
+    static const char lateSamples[] =
+        "download d1/s_cont/data bytecount=8 samplecount=1 samplestart=8" RESPONSE_TERMINATOR
+        "ab\r\n\0cd\n\x01\x02" RIGHT_DOWNLOAD;
+    TEST_ASSERT(test_downloadAfterLate(conn, buffers, lateSamples, sizeof(lateSamples) - 1));
+
+    /* A late transfer longer than the response buffer. */
+    static char large[RBRGEN4_RESPONSE_BUFFER_DEFAULT * 3];
+    int32_t length =
+        snprintf(large,
+                 sizeof(large),
+                 "download d1/s_cont/data bytecount=%d bytestart=0" RESPONSE_TERMINATOR,
+                 RBRGEN4_RESPONSE_BUFFER_DEFAULT * 2);
+    memset(large + length, 'a', RBRGEN4_RESPONSE_BUFFER_DEFAULT * 2 + 2);
+    length += RBRGEN4_RESPONSE_BUFFER_DEFAULT * 2 + 2;
+    strcpy(large + length, RIGHT_DOWNLOAD);
+    length += (int32_t) sizeof(RIGHT_DOWNLOAD) - 1;
+    TEST_ASSERT(test_downloadAfterLate(conn, buffers, large, length));
+
+    /* An echo which reports no offset is taken for the reply, as nothing says
+     * it is not. */
+    static const char noStart[] =
+        "download d1/s_cont/data bytecount=8" RESPONSE_TERMINATOR "AAAAAAAA\x25\x94";
+    TEST_ASSERT(test_downloadAfterLate(conn, buffers, noStart, sizeof(noStart) - 1));
+
+    return true;
+}
+
+/* Late replies do not keep the call waiting: once the right one has not come
+ * within the command timeout, which the late transfers do not count towards,
+ * it times out. The request is left as it was, so it can be made again. */
+TEST_LOGGER4(downloadLateReplyTimeout)
+{
+    static const char once[] = LATE_DOWNLOAD;
+    static const char many[] = LATE_DOWNLOAD LATE_DOWNLOAD LATE_DOWNLOAD LATE_DOWNLOAD LATE_DOWNLOAD
+        LATE_DOWNLOAD LATE_DOWNLOAD LATE_DOWNLOAD;
+    char data[8] = "unread";
+    RBRGen4DownloadData download = {
+        .unit = RBRGEN4_DOWNLOAD_DATA_UNIT_BYTES,
+        .count = 6,
+        .start = 8,
+        .data = data,
+        .dataSize = sizeof(data),
+    };
+
+    TestIOBuffers_init(buffers, once, sizeof(once) - 1);
+    buffers->idleReads = 100;
+    RBRGen4Error err = downloadSlowly(conn, 400, &download);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_TIMEOUT, err, RBRGen4Error);
+    TEST_ASSERT_EQ(buffers->readBufferSize, buffers->readBufferPos, "%" PRId32);
+    TEST_ASSERT_EQ(INT64_C(6), download.count, "%" PRId64);
+    TEST_ASSERT_EQ(INT64_C(8), download.start, "%" PRId64);
+    TEST_ASSERT_EQ(INT64_C(0), download.byteCount, "%" PRId64);
+    TEST_ASSERT_STR_EQ("unread", data);
+
+    TestIOBuffers_init(buffers, many, sizeof(many) - 1);
+    err = downloadSlowly(conn, 400, &download);
+    RBRGen4_resetResponseBuffer(conn);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_TIMEOUT, err, RBRGen4Error);
+    TEST_ASSERT(buffers->readBufferPos < buffers->readBufferSize);
+
+    return true;
+}
+
+/* The instrument refusing the request is still reported from behind a late
+ * reply, and a command it met garbage in front of is still sent again: the
+ * command is not lost while the late transfer is read off the link. */
+TEST_LOGGER4(downloadErrorAfterLateReply)
+{
+    static const char refused[] =
+        LATE_DOWNLOAD "ERR-304 dataset not found: 'd1'" RESPONSE_TERMINATOR;
+    static const char garbage[] =
+        LATE_DOWNLOAD "ERR-102 invalid command 'xdownload'" RESPONSE_TERMINATOR RIGHT_DOWNLOAD;
+    RBRGen4Dataset dataset = {
+        .label = "d1",
+    };
+    char data[8];
+    RBRGen4DownloadData download = {
+        .unit = RBRGEN4_DOWNLOAD_DATA_UNIT_BYTES,
+        .count = 8,
+        .start = 8,
+        .data = data,
+        .dataSize = sizeof(data),
+    };
+
+    TestIOBuffers_init(buffers, refused, sizeof(refused) - 1);
+    RBRGen4Error err = RBRGen4_downloadDatasetScheduleData(conn, &dataset, "s_cont", &download);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_HARDWARE_ERROR, err, RBRGen4Error);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_HARDWARE_ERROR_DATASET_NOT_FOUND,
+                        RBRGen4_getLastHardwareError(conn),
+                        RBRGen4HardwareError);
+
+    TestIOBuffers_init(buffers, garbage, sizeof(garbage) - 1);
+    err = RBRGen4_downloadDatasetScheduleData(conn, &dataset, "s_cont", &download);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT(memcmp(data, "AAAAAAAA", 8) == 0);
+    TEST_ASSERT_STR_EQ("download d1/s_cont/data bytecount=8 bytestart=8" COMMAND_TERMINATOR
+                       "download d1/s_cont/data bytecount=8 bytestart=8" COMMAND_TERMINATOR,
                        buffers->writeBuffer);
-    TEST_ASSERT_EQ(INT64_C(2), download.count, "%" PRId64);
-    TEST_ASSERT_EQ(INT64_C(16), download.byteCount, "%" PRId64);
+
+    return true;
+}
+
+/* The same holds for events and for the metadata. */
+TEST_LOGGER4(downloadEventsAndMetaSkipLateReply)
+{
+    static const char events[] =
+        "download d1/s_cont/events eventcount=1 eventstart=0 bytecount=8" RESPONSE_TERMINATOR
+        "ab\r\n\0cd\n\x01\x02"
+        "download d1/s_cont/events eventcount=2 eventstart=1 bytecount=16" RESPONSE_TERMINATOR
+        "EVENTDATA0123456\xb8\x0d";
+    static const char meta[] =
+        "download d1/meta bytecount=8 bytestart=0" RESPONSE_TERMINATOR "ab\r\n\0cd\n\x01\x02"
+        "download d1/meta bytecount=8 bytestart=8" RESPONSE_TERMINATOR "METAMETA\xc3\x14";
+    RBRGen4Dataset dataset = {
+        .label = "d1",
+    };
+    char data[16];
+    RBRGen4DownloadEvents downloadEvents = {
+        .unit = RBRGEN4_DOWNLOAD_EVENTS_UNIT_EVENTS,
+        .count = 2,
+        .start = 1,
+        .data = data,
+        .dataSize = sizeof(data),
+    };
+    RBRGen4DownloadMeta downloadMeta = {
+        .count = 8,
+        .start = 8,
+        .data = data,
+        .dataSize = sizeof(data),
+    };
+
+    TestIOBuffers_init(buffers, events, sizeof(events) - 1);
+    RBRGen4Error err =
+        RBRGen4_downloadDatasetScheduleEvents(conn, &dataset, "s_cont", &downloadEvents);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
     TEST_ASSERT(memcmp(data, "EVENTDATA0123456", 16) == 0);
+    TEST_ASSERT_EQ(INT64_C(2), downloadEvents.count, "%" PRId64);
+
+    TestIOBuffers_init(buffers, meta, sizeof(meta) - 1);
+    err = RBRGen4_downloadDatasetMeta(conn, &dataset, &downloadMeta);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT(memcmp(data, "METAMETA", 8) == 0);
 
     return true;
 }
@@ -894,6 +1333,88 @@ TEST_LOGGER4(downloadDatasetScheduleEvents)
                        buffers->writeBuffer);
     TEST_ASSERT_EQ(INT64_C(2), download.count, "%" PRId64);
     TEST_ASSERT_EQ(INT64_C(16), download.byteCount, "%" PRId64);
+    TEST_ASSERT(memcmp(data, "EVENTDATA0123456", 16) == 0);
+
+    /* A transfer in bytes echoes only what was sent. */
+    response = "download d1/s_cont/events bytecount=16 bytestart=0" RESPONSE_TERMINATOR
+               "EVENTDATA0123456\xb8\x0d";
+    download = (RBRGen4DownloadEvents) {
+        .unit = RBRGEN4_DOWNLOAD_EVENTS_UNIT_BYTES,
+        .count = 16,
+        .start = 0,
+        .data = data,
+        .dataSize = sizeof(data),
+    };
+    TestIOBuffers_init(buffers, response, 0);
+    err = RBRGen4_downloadDatasetScheduleEvents(conn, &dataset, "s_cont", &download);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("download d1/s_cont/events bytecount=16 bytestart=0" COMMAND_TERMINATOR,
+                       buffers->writeBuffer);
+    TEST_ASSERT_EQ(INT64_C(16), download.count, "%" PRId64);
+    TEST_ASSERT_EQ(INT64_C(16), download.byteCount, "%" PRId64);
+
+    /* An empty schedule label or an invalid unit is refused before the command. */
+    TestIOBuffers_init(buffers, "", 0);
+    err = RBRGen4_downloadDatasetScheduleEvents(conn, &dataset, "", &download);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("", buffers->writeBuffer);
+
+    download.unit = RBRGEN4_UNKNOWN_DOWNLOAD_EVENTS_UNIT;
+    TestIOBuffers_init(buffers, "", 0);
+    err = RBRGen4_downloadDatasetScheduleEvents(conn, &dataset, "s_cont", &download);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("", buffers->writeBuffer);
+
+    return true;
+}
+
+/* Counts and starts are sent as 64-bit integers. */
+TEST_LOGGER4(downloadDatasetSends64Bits)
+{
+    RBRGen4Dataset dataset = {
+        .label = "d1",
+    };
+    char data[1];
+
+    RBRGen4DownloadData samples = {
+        .unit = RBRGEN4_DOWNLOAD_DATA_UNIT_BYTES,
+        .count = INT64_C(4294967296),
+        .start = INT64_C(5000000000),
+        .data = data,
+        .dataSize = sizeof(data),
+    };
+    TestIOBuffers_init(buffers, "ERR-108 invalid argument to command" RESPONSE_TERMINATOR, 0);
+    RBRGen4Error err = RBRGen4_downloadDatasetScheduleData(conn, &dataset, "s_cont", &samples);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_HARDWARE_ERROR, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ(
+        "download d1/s_cont/data bytecount=4294967296 bytestart=5000000000" COMMAND_TERMINATOR,
+        buffers->writeBuffer);
+
+    RBRGen4DownloadEvents events = {
+        .unit = RBRGEN4_DOWNLOAD_EVENTS_UNIT_EVENTS,
+        .count = INT64_MAX,
+        .start = INT64_C(3000000000),
+        .data = data,
+        .dataSize = sizeof(data),
+    };
+    TestIOBuffers_init(buffers, "ERR-108 invalid argument to command" RESPONSE_TERMINATOR, 0);
+    err = RBRGen4_downloadDatasetScheduleEvents(conn, &dataset, "s_cont", &events);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_HARDWARE_ERROR, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("download d1/s_cont/events eventcount=9223372036854775807 "
+                       "eventstart=3000000000" COMMAND_TERMINATOR,
+                       buffers->writeBuffer);
+
+    RBRGen4DownloadMeta meta = {
+        .count = 0,
+        .start = INT64_C(4294967295),
+        .data = data,
+        .dataSize = sizeof(data),
+    };
+    TestIOBuffers_init(buffers, "ERR-108 invalid argument to command" RESPONSE_TERMINATOR, 0);
+    err = RBRGen4_downloadDatasetMeta(conn, &dataset, &meta);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_HARDWARE_ERROR, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("download d1/meta bytecount=0 bytestart=4294967295" COMMAND_TERMINATOR,
+                       buffers->writeBuffer);
 
     return true;
 }

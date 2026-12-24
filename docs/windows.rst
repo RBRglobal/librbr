@@ -4,7 +4,8 @@
 Build and Run libRBR on Windows
 ===============================
 
-libRBR can be built and run on Windows under two options: WSL2, or `Cygwin <https://cygwin.com/>`__.
+You can build and run libRBR on Windows in two ways: under WSL2,
+or under `Cygwin <https://cygwin.com/>`__.
 
 WSL2
 ----
@@ -12,13 +13,21 @@ WSL2
 Prerequisites
 ~~~~~~~~~~~~~
 
-In addition to the base WSL2 installation, the following additional packages are required:
+In addition to the base WSL2 installation, you need these packages
+(the names are those of Debian and Ubuntu):
 
-- ``gcc`` and set ``CC=gcc`` to compile the library.
-- ``linux-tools-virtual hwdata`` to forward the port. (Reference: https://github.com/dorssel/usbipd-win/wiki/WSL-support)
+- ``make`` to build the project.
+- ``gcc`` to compile the library.
+- ``git`` to retrieve the project source.
+
+To reach an instrument from WSL2, forward its USB port with usbipd-win.
+Its page on `WSL support <https://github.com/dorssel/usbipd-win/wiki/WSL-support>`__
+says what to install.
 
 Optionally, you can install:
 
+- ``libsdl2-dev`` to compile the ``posix-stream-sdl`` example.
+  Without it, build the Gen3 examples with ``make nosdl``.
 - ``doxygen``, ``python3`` and ``pip`` to compile the library documentation,
   along with the Python packages listed in ``docs/requirements.txt``.
 
@@ -42,7 +51,5 @@ Optionally, you can install:
 - ``git``, to retrieve the project source.
 - ``libSDL2-devel`` to successfully compile
   the ``posix-stream-sdl`` example.
-  Note that the example does not launch under Cygwin;
-  installing the library and development headers
-  serves only to avoid compilation failures
-  when building all of the examples.
+  Note that the example does not launch under Cygwin.
+  To build the Gen3 examples without it, use ``make nosdl``.

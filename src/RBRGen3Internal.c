@@ -12,13 +12,11 @@
 
 /* Required for isspace. */
 #include <ctype.h>
-/* Required for SCNi64. */
-#include <inttypes.h>
 /* Required for NAN. */
 #include <math.h>
 /* Required for vsnprintf, va_list, va_start, va_end. */
 #include <stdarg.h>
-/* Required for strtod, strtol. */
+/* Required for strtod, strtol, strtoll. */
 #include <stdlib.h>
 /* Required for memcmp, memcpy, memmove, memset, strlen, strstr. */
 #include <string.h>
@@ -93,7 +91,7 @@ static const RBRGen3HardwareError WARNING_NUMBERS[] = {
 #define SAMPLE_ERROR_PREFIX     "Error-"
 #define SAMPLE_ERROR_PREFIX_LEN ((long) (sizeof(SAMPLE_ERROR_PREFIX) - 1))
 
-static const char *RBRGen3DateTime_sampleScanFormat = "%04d-%02d-%02d %02d:%02d:%02d.%" SCNi64 "%n";
+static const char *RBRGen3DateTime_sampleScanFormat = "%04d-%02d-%02d %02d:%02d:%02d.%03d%n";
 
 static const char *RBRGen3DateTime_scheduleFormat = "%04d%02d%02d%02d%02d%02d";
 
@@ -467,8 +465,8 @@ static RBRGen3Error RBRGen3Sample_parse(RBRGen3Sample *sample, char *response)
     sample->size = size;
 
     char *values;
-    int32_t _serialNum;
-    int32_t _prefixLen;
+    int _serialNum;
+    int _prefixLen;
 
     /* if it starts with "RBR xxSNxx, ", skip it. it's outputFormat caltext07.*/
     if (sscanf(response, "RBR %d,%n", &_serialNum, &_prefixLen) == 1) {
@@ -1114,9 +1112,9 @@ RBRGen3Error RBRGen3DateTime_parseSampleTime(const char *s, RBRGen3DateTime *tim
         *end = NULL;
     }
 
-    int32_t timestampLength;
+    int timestampLength;
     struct tm split = {0};
-    int64_t milliseconds;
+    int milliseconds;
 
     if (sscanf(s,
                RBRGen3DateTime_sampleScanFormat,
@@ -1133,14 +1131,19 @@ RBRGen3Error RBRGen3DateTime_parseSampleTime(const char *s, RBRGen3DateTime *tim
         if (end != NULL) {
             *end = (char *) s + timestampLength;
         }
-    } else if (sscanf(s, "%" SCNi64, &milliseconds) == 1) {
-        *timestamp = milliseconds;
+    } else {
+        /* A bare count of milliseconds. The sscanf() of some embedded C
+         * libraries, newlib-nano's among them, reads no 64-bit integer. */
+        char *elapsedEnd;
+        int64_t elapsed = strtoll(s, &elapsedEnd, 10);
+        if (elapsedEnd == s) {
+            return RBRGEN3_INVALID_PARAMETER_VALUE;
+        }
+        *timestamp = elapsed;
 
         if (end != NULL) {
             *end = strchr(s, ' ');
         }
-    } else {
-        return RBRGEN3_INVALID_PARAMETER_VALUE;
     }
 
     return RBRGEN3_SUCCESS;
@@ -1154,7 +1157,7 @@ RBRGen3Error RBRGen3DateTime_parseScheduleTime(const char *s, RBRGen3DateTime *t
         *end = NULL;
     }
 
-    int32_t timestampLength;
+    int timestampLength;
     struct tm split = {0};
     if (sscanf(s,
                RBRGen3DateTime_scheduleScanFormat,

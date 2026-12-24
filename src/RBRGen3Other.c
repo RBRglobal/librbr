@@ -310,7 +310,7 @@ RBRGen3Error RBRGen3_getPowerInternal(RBRGen3 *conn, RBRGen3PowerInternal *power
 
 RBRGen3Error RBRGen3_setPowerInternalBatteryType(RBRGen3 *conn, RBRGen3InternalBatteryType type)
 {
-    if (type < 0 || type >= RBRGEN3_INTERNAL_BATTERY_COUNT) {
+    if ((unsigned int) type >= RBRGEN3_INTERNAL_BATTERY_COUNT) {
         return RBRGEN3_INVALID_PARAMETER_VALUE;
     }
 
@@ -418,7 +418,7 @@ RBRGen3Error RBRGen3_getPowerExternal(RBRGen3 *conn, RBRGen3PowerExternal *power
 
 RBRGen3Error RBRGen3_setPowerExternalBatteryType(RBRGen3 *conn, RBRGen3ExternalBatteryType type)
 {
-    if (type < 0 || type >= RBRGEN3_EXTERNAL_BATTERY_COUNT) {
+    if ((unsigned int) type >= RBRGEN3_EXTERNAL_BATTERY_COUNT) {
         return RBRGEN3_INVALID_PARAMETER_VALUE;
     }
 

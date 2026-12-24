@@ -70,27 +70,27 @@ const char *RBRGen4Error_name(RBRGen4Error error)
         return "truncated";
     case RBRGEN4_SAMPLE:
         return "sample";
-    case RBRGEN4_ERROR_COUNT:
-        return "error count";
     case RBRGEN4_UNKNOWN_ERROR:
     default:
         return "unknown error";
     }
 }
 
+/** \brief The names of the datatypes: the API's spellings. */
+static const char *const RBRGen4DataType_names[RBRGEN4_DATA_TYPE_COUNT] = {
+    [RBRGEN4_DATA_TYPE_FLOAT32] = "float32",
+    [RBRGEN4_DATA_TYPE_FLOAT64] = "float64",
+    [RBRGEN4_DATA_TYPE_INT32] = "int32",
+    [RBRGEN4_DATA_TYPE_ENUM] = "enum",
+    [RBRGEN4_DATA_TYPE_BYTES128] = "bytes128",
+};
+
 const char *RBRGen4DataType_name(RBRGen4DataType dataType)
 {
-    switch (dataType) {
-    case RBRGEN4_DATA_TYPE_FLOAT32:
-        return "float32";
-    case RBRGEN4_DATA_TYPE_FLOAT64:
-        return "float64";
-    case RBRGEN4_DATA_TYPE_CALFLOAT64:
-        return "calfloat64";
-    case RBRGEN4_UNKNOWN_DATA_TYPE:
-    default:
-        return "unknown datatype";
+    if ((unsigned int) dataType >= RBRGEN4_DATA_TYPE_COUNT) {
+        return "unknown";
     }
+    return RBRGen4DataType_names[dataType];
 }
 
 const char *RBRGen4ResponseType_name(RBRGen4ResponseType type)
@@ -102,11 +102,9 @@ const char *RBRGen4ResponseType_name(RBRGen4ResponseType type)
         return "warning";
     case RBRGEN4_RESPONSE_ERROR:
         return "error";
-    case RBRGEN4_RESPONSE_TYPE_COUNT:
-        return "response type count";
     case RBRGEN4_RESPONSE_UNKNOWN_TYPE:
     default:
-        return "unknown response type";
+        return "unknown";
     }
 }
 
@@ -158,9 +156,9 @@ RBRGen4Error RBRGen4_open(RBRGen4 *conn, const RBRGen4Environment *environment,
     conn->response.type = RBRGEN4_RESPONSE_UNKNOWN_TYPE;
     conn->outputFormat = RBRGEN4_DEFAULT_OUTPUT_FORMAT;
 
-    /* We assume a default output format until it's read below, so samples
-     * streamed in any other format in the meantime are dropped as
-     * unrecognised responses. See the RBRGen4_open() doc comment. */
+    /* We assume a default output format until it's read below. Samples
+     * streamed in the meantime are dropped: in that format as there is no
+     * callback, and in any other as unrecognised responses. */
     RBRGen4Error err;
     err = RBRGen4_populateGeneration(conn);
 

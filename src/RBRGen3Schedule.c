@@ -362,7 +362,7 @@ RBRGen3Error RBRGen3_setSampling(RBRGen3 *conn, const RBRGen3Sampling *sampling)
 {
     RBR_TRY(RBRGen3Sampling_validateSamplingPeriod(sampling));
 
-    if (sampling->mode < 0 || sampling->mode >= RBRGEN3_SAMPLING_COUNT) {
+    if ((unsigned int) sampling->mode >= RBRGEN3_SAMPLING_COUNT) {
         return RBRGEN3_INVALID_PARAMETER_VALUE;
     }
 

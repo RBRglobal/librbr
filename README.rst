@@ -4,267 +4,275 @@
 libRBR
 ======
 
-Overview
---------
+libRBR is a C library for talking to RBR oceanographic instruments
+from a microcontroller or a computer.
+It turns each instrument command into a function with typed arguments,
+wakes the instrument when it is asleep,
+and parses its replies and samples.
 
-libRBR provides an interface
-for simplified communication
-with RBR instruments.
-The library isolates the user
-from the low-level details
-of instrument communication
-by wrapping each instrument command
-in a function with fully typed arguments.
-Familiarity with the instrument command set
-is still required
-in order to know which commands to send,
-but the library handles the intricacies
-of waking the instrument,
-response parsing,
-etc.
-Command references
-and instrument documentation
-can be found at https://docs.rbr-global.com/.
+It is plain C99,
+never allocates memory,
+and does no input or output of its own:
+you give it a few functions which read, write and tell the time,
+and it works over any link and on any platform.
 
-For example:
+For example,
+this takes one sample of every channel of an instrument:
 
 .. code-block:: c
 
-   RBRGen3Sampling sampling;
-   RBRGen3_getSampling(instrument, &sampling);
-   printf("The instrument is performing %s sampling every %" PRIi32 "ms.\n",
-          RBRGen3SamplingMode_name(sampling.mode),
-          sampling.period);
+   double readings[8];
+   RBRGen4Sample sample = {.readings = readings, .size = 8};
+   RBRGen4Error err = RBRGen4_poll(&conn, true, &sample);
+   if (err == RBRGEN4_SUCCESS) {
+       printf("%d readings, the first is %f\n", (int) sample.channelCount, readings[0]);
+   }
 
-As of version 2.0.0,
-the library contains two independent APIs:
-the Gen3 API
-(``RBRGen3…``,
-for Logger2/Logger3 instruments;
-this is libRBR 1.x with a few major API changes)
-and the Gen4 API
-(``RBRGen4…``,
-for Generation 4 instruments).
-Applications choose the API to use per instrument;
-both generations are compiled
-into the same library
-by default
-(see the Building section below).
+You still need to know which commands to send.
+The command references and the instrument documentation
+are at https://docs.rbr-global.com/.
 
-The Gen3 API also offers basic parsing
-for EasyParse sample data and events.
-
-The library tries to be platform-agnostic.
-It targets C99
-and should be compilable
-on any compliant compiler.
-
-If you happen to have stumbled across this file
-in a source tree somewhere,
-you might be interested to know
-that this project is maintained
+This project is maintained
 `on GitHub <https://github.com/RBRglobal/librbr>`__.
 
-Support
--------
+Which API Is Yours?
+-------------------
 
-The library is intended to support
-the following firmware types and versions.
-The library should have good forwards compatibility
-as breaking changes between firmware versions
-are rare and made only when absolutely necessary.
+RBR has two generations of instruments in use,
+with different command sets.
+The library has one API for each, and both are built by default.
+The two are independent:
+use one, or both in the same program.
 
-Gen3
-~~~~
+=================================  ==============  =====================
+Your instrument                    Functions       Header
+=================================  ==============  =====================
+Generation 4 (Gen4)                ``RBRGen4…``    ``RBRGen4Commands.h``
+Generation 3 (Gen3), and Logger2   ``RBRGen3…``    ``RBRGen3Commands.h``
+=================================  ==============  =====================
 
-======================= ========== ================
-Firmware Type           Generation Firmware Version
-======================= ========== ================
-103 (Logger2, standard) Early 2015 v1.440
-104 (Logger3, standard) Late 2017  v1.102 and up
-======================= ========== ================
+If you do not know which you have,
+the instrument reports its *firmware type*:
+look for ``fwtype`` in the reply to its ``id`` command,
+or run ``posix-detect`` in ``examples/posixMultiGen``.
 
-Gen4
-~~~~
+Where to Start
+--------------
 
-=======================  ================
-Firmware Type            Gen4 API Version
-=======================  ================
-150 (Logger4, standard)  2.1
-=======================  ================
+**With a Gen4 instrument**,
+read `Getting started with Gen4`_:
+it goes from nothing to a first sample,
+a first deployment and a first download.
+Then keep the `Gen4 API guide`_ at hand.
 
-The standalone dynamic correction library
-is intended to be generation-agnostic.
+**With a Gen3 instrument**,
+read `the introduction`_
+and start from an example in ``examples/posixGen3``:
+``posix-fetch`` asks for one sample,
+``posix-stream`` receives samples as they are taken,
+and ``posix-parse-download`` downloads stored data
+and decodes it with ``RBRGen3Parser.h``.
 
-Coming from libRBR 1.x?
------------------------
+**To move an application from Gen3 to Gen4**,
+read `Moving from Gen3 to Gen4`_.
 
-The Gen3 side of libRBR 2.x is an updated version of libRBR 1.2.4.
+.. note::
 
-Major changes include
+   libRBR does not decode the data you download from a Gen4 instrument yet.
+   It decodes polled and streamed samples of both generations,
+   and Gen3 downloads in the EasyParse format.
 
-- Naming: the ``RBRInstrument`` prefix found on most identifiers
-  was shortened to ``RBRGen3``.
-- The constructors ``RBRGen3_open()`` and ``RBRGen3Parser_init()``
-  no longer offer the ability to dynamically allocate memory.
-  libRBR has no dependency on ``malloc``, ``calloc``, ``realloc``, or ``free``.
-- Buffers throughout the library are now provided by the user
-  rather than being sized statically at compile time.
-  This includes the command buffer,
-  the response buffer,
-  and buffers for pools of objects (e.g. channels)
-  that can vary in size based on the specific instrument.
+Supported Instruments
+---------------------
 
-The Gen4 side of libRBR 2.x
-is structurally similar to its Gen3 counterpart,
-but uses Gen4 parsing logic
-and models the Gen4 command set.
+=============  ==========  =======================  ==============================
+Firmware type  Generation  Instrument               Supported versions
+=============  ==========  =======================  ==============================
+150            Gen4        Logger4, standard        Gen4 command API 3.2
+130, 131       Gen4        RBRsolo⁴ and RBRduet⁴    Gen4 command API 3.2
+206            Gen4        RBRcoda⁴ OpH             Gen4 command API 3.2
+104            Gen3        Logger3, standard        Firmware 1.102 and later
+202            Gen3        RBRtridente              Firmware 1.000 and later
+203            Gen3        RBRquadrante             Firmware 1.000 and later
+204            Gen3        Turbidity sensor         Firmware 1.000 and later
+205            Gen3        Chlorophyll-a sensor     Firmware 1.001 and later
+103            Gen3 API    Logger2, standard        Firmware 1.440
+=============  ==========  =======================  ==============================
+
+Later versions should work too:
+RBR rarely changes a command in a way which breaks existing software.
+
+**The Gen3 sensors, types 202 to 205, support part of the Gen3 API.**
+They measure and send samples, but do not log.
+`Gen3 sensors`_ says which functions work.
+
+**Other types are accepted, but are not on this list.**
+``RBRGen3_open()`` also opens types 100 to 102, 105 to 110 and 200,
+as well as old firmware which reports no type.
+Among them are the RBRcoda³ T.D (105 and 107),
+the RBRcoda³ PAR (110) and the RBRcoda T.ODO (200).
+Test your application on yours.
+Every other type gives ``RBRGEN4_UNSUPPORTED`` or ``RBRGEN3_UNSUPPORTED``.
+
+**libRBR does not check the Gen4 API version.**
+``RBRGen4_getId4()`` reads it into ``RBRGen4Id4.apiVersion``:
+check it before you change anything on an instrument.
+For firmware which implements API 2.1, use libRBR 2.x.
+
+The dynamic correction module improves the salinity computed on a moving profiler,
+where the sensors respond at different speeds.
+It works on samples of any generation.
 
 Building
 --------
 
-The library can be built with GNU Make.
-For documentation on Make targets,
-see the ``Makefile``.
-
-Both instrument generation APIs
-are compiled into ``bin/libRBR.a`` by default.
-The ``GEN3`` and ``GEN4`` Makefile options
-select the generations to include:
-
-.. code-block:: sh
-
-   # Both generations (the default)
-   make lib
-   # Gen3 only
-   make GEN4=0 lib
-   # Gen4 only
-   make GEN3=0 lib
-
-At least one generation must be enabled;
-the ``RBRCommon`` helpers are compiled regardless.
-
-Library compilation requires a C99-compliant C compiler.
-The library makes a few assumptions
-about its host platform.
-For details, see `the documentation on porting`_.
-
-API document compilation requires `Doxygen <http://doxygen.org/>`__
-and the Python packages listed in ``docs/requirements.txt``.
-
-Platform-specific instructions and advice
-are available:
-
-- Windows_
-
-In most cases,
-the library can be built
-in a few steps.
-
-First, check out the code with Git:
+You need GNU Make and a C99 compiler.
+On Windows, see Windows_.
+On a microcontroller,
+`the documentation on porting`_ says what the library needs
+of the compiler and the C library.
+In short, both APIs work with newlib-nano,
+and the Gen3 API then needs the linker option ``-u _printf_float``.
 
 .. code-block:: sh
 
    git clone https://github.com/RBRglobal/librbr.git
+   cd librbr
+   make lib
 
-Option 1: Build libRBR with the Dynamic Correction module
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+This builds ``bin/libRBR.a``.
+Other targets are:
 
-Assuming a Linux shell is used (Cygwin or WSL on Windows).
+========================  =====================================================
+Command                   What it does
+========================  =====================================================
+``make GEN3=0 lib``       Builds the Gen4 API alone
+``make GEN4=0 lib``       Builds the Gen3 API alone
+``make tests``            Builds the library and runs its tests
+``make docs``             Builds the documentation; needs
+                          `Doxygen <https://www.doxygen.nl/>`__ and the
+                          Python packages in ``docs/requirements.txt``
+``make`` or ``make all``  Does all of this, the documentation included
+========================  =====================================================
 
-.. code-block:: sh
+Run ``make clean`` when you change ``GEN3`` or ``GEN4``.
 
-   cd path/to/librbr/
+The Examples
+~~~~~~~~~~~~
 
-   # Build and execute tests
-   # Also builds the library if necessary
-   make tests
-   # Build the documentation
-   make docs
-   # Does all of the above
-   make all
+Most examples run on Linux, macOS and Cygwin.
+Each directory has a readme which describes its programs:
 
-Examples can be built similarly:
+- ``examples/posixGen4`` for Gen4 instruments
+- ``examples/posixGen3`` for Gen3 instruments
+- ``examples/posixMultiGen`` for programs which use both APIs
+- ``examples/dynamicCorrection`` for the dynamic correction module
+- ``examples/zephyrGen3`` for a Gen3 instrument on Zephyr
 
-.. code-block:: sh
-
-   # Build the Gen3 examples
-   # The other examples can be built the same way
-   cd examples/posixGen3
-   make all
-
-Most examples are intended to interact
-with a real RBR instrument.
-Be aware that some will write / reconfigure the instrument.
-For an instrument connected via USB,
-an example might be run like:
-
-.. code-block:: sh
-
-   # Change '/dev/ttyACM0' below to the desired port/device
-   ./posix-stream /dev/ttyACM0
-
-The ``posix-parse-file-dynamiccorrection`` example
-in ``examples/posixGen3``
-requires a dataset rather than an instrument.
-Run it with the provided sample data:
+For example, to poll a Gen4 instrument,
+which changes nothing on it:
 
 .. code-block:: sh
 
-   ./posix-parse-file-dynamiccorrection ../sampledata/dynamiccorrection-sample.bin 4
+   cd examples/posixGen4
+   make
+   # Change /dev/ttyACM0 to the port of your instrument
+   ./posix-poll /dev/ttyACM0
 
-Option 2: Build the Dynamic Correction module standalone
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Other examples change the configuration of the instrument,
+and some can delete the data on it.
+Read the readme before you run one,
+and download what you need first.
 
-Assuming a Linux shell is used (Cygwin or WSL on Windows).
+One Gen3 example, ``posix-stream-sdl``,
+needs the `SDL2 <https://www.libsdl.org/>`__ library.
+To build the others without it, run ``make nosdl`` in ``examples/posixGen3``.
+
+On Zephyr
+~~~~~~~~~
+
+The repository is a `Zephyr <https://zephyrproject.org/>`__ module.
+Add it to the ``west.yml`` of your application:
+
+.. code-block:: yaml
+
+   manifest:
+     projects:
+       - name: librbr
+         url: https://github.com/RBRglobal/librbr.git
+         revision: v3.0.0
+         path: modules/lib/librbr
+
+Then choose what to build in ``prj.conf``:
+
+====================================  ===========  ============================
+Option                                Default      What it adds
+====================================  ===========  ============================
+``CONFIG_LIBRBR``                     ``n``        The library
+``CONFIG_LIBRBR_GEN3``                ``y``        The Gen3 API
+``CONFIG_LIBRBR_GEN4``                ``y``        The Gen4 API
+``CONFIG_LIBRBR_DYNAMIC_CORRECTION``  ``n``        The dynamic correction module
+====================================  ===========  ============================
+
+The Gen3 API also needs ``CONFIG_PICOLIBC_IO_FLOAT=y``.
+``examples/zephyrGen3`` is a complete application.
+
+In Your Own Build
+~~~~~~~~~~~~~~~~~
+
+You can also compile the sources as part of your project.
+Add ``src/RBRCommon.c``,
+all of ``src/RBRGen4*.c`` or ``src/RBRGen3*.c``, or both,
+and put ``include/`` on the include path.
+Nothing needs to be configured.
+A `Git submodule <https://git-scm.com/docs/git-submodule>`__
+makes later updates easy.
+
+Dynamic Correction Alone
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+The dynamic correction module depends on nothing else in the library.
+``make libdynamiccorrection`` builds ``bin/libRBRDynamicCorrection.a``.
+To try it on the sample data provided:
 
 .. code-block:: sh
 
-   cd path/to/librbr
-
-   # Build just the standalone dynamic correction library
-   make libdynamiccorrection
-
-   # Build the example
    cd examples/dynamicCorrection
    make
-   # Test with the example file
    ./dynamicCorrection-example ../sampledata/dynamiccorrection-sample.csv
-
-Option 3: Build libRBR without the Dynamic Correction module
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-Assuming a Linux shell is used (Cygwin or WSL on Windows).
-
-.. code-block:: sh
-
-   cd path/to/librbr
-
-   # Build just the core Gen3/Gen4 library
-   make lib
 
 Using
 -----
 
-See `the introduction`_
-for an overview of library conventions.
+`The introduction`_ explains the conventions both APIs share:
+how functions report errors,
+who owns memory,
+and why you read a structure before you write it.
+`The documentation on timeouts`_ says how long a call can take,
+and what to do when an instrument does not answer in time.
 
-API documentation is built into the ``docs/_build/html/`` subdirectory.
-Prebuilt API documentation corresponding to the latest release
-is available at https://librbr.readthedocs.io/en/stable/\ **.**
+The full documentation, with a reference of every function,
+is at https://librbr.readthedocs.io/en/stable/.
+``make docs`` builds it into ``docs/_build/html/``.
 
-For examples,
-please see the ``examples/`` subdirectory.
+Coming from libRBR 1.x?
+~~~~~~~~~~~~~~~~~~~~~~~
 
-You may prefer to integrate
-the entire library source
-into your codebase
-rather than link against the library.
-In that case,
-we strongly suggest doing so
-via a `Git submodule <https://git-scm.com/docs/git-submodule>`__
-where possible
-to make updating easier.
+libRBR 1.x supported Gen3 instruments and older.
+Its API is the Gen3 API of today, with these changes,
+which were made in version 2.0 and hold for 3.x:
+
+- **Names.**
+  Most names which started with ``RBRInstrument`` now start with ``RBRGen3``.
+- **No dynamic allocation.**
+  ``RBRGen3_open()`` and ``RBRGen3Parser_init()``
+  no longer allocate the structure for you if you give none.
+  The library does not use ``malloc()`` at all.
+- **Your buffers.**
+  You give the library its command and response buffers,
+  and the arrays for things whose number depends on the instrument,
+  such as its channels.
+  They used to have a fixed size set when the library was compiled.
 
 Contributing
 ------------
@@ -305,7 +313,12 @@ see https://www.apache.org/licenses/LICENSE-2.0.
 
 .. Links below are repository-relative; the Sphinx build (docs/) redefines them.
 
+.. _Getting started with Gen4: docs/getting-started-gen4.rst
+.. _Gen4 API guide: docs/gen4-guide.rst
+.. _Moving from Gen3 to Gen4: docs/gen3-to-gen4.rst
+.. _Gen3 sensors: docs/gen3-sensors.rst
+.. _the introduction: docs/introduction.rst
+.. _the documentation on timeouts: docs/timeouts.rst
 .. _the documentation on porting: docs/porting.rst
 .. _Windows: docs/windows.rst
-.. _the introduction: docs/introduction.rst
 .. _contributions: CONTRIBUTING.rst

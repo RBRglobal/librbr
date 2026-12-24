@@ -1,47 +1,99 @@
 <!-- Copyright (c) 2026 RBR Ltd. -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# How to use the Gen4 posix examples
+# Gen4 POSIX examples
 
-## Setup
-* Hardware: an RBR Generation 4 instrument (SL4, SEN4, or L4) with a
-  serial or USB connection
-* Runtime environment: Linux, macOS, or Cygwin
+Programs which talk to an RBR Generation 4 instrument (L4, SL4 or SEN4)
+over USB or a serial line,
+from Linux, macOS or Cygwin.
+The instrument's firmware must implement Gen4 command API 3.2, or a later 3.x.
 
-Not all examples require hardware (`posix-footprint` runs standalone).
+## Where to start
 
-## Build all posix examples
-Assuming libRBR is already built with Gen4 support
-(if not, go to the librbr directory, then run `make GEN4=1`).
-Go to the librbr/examples/posixGen4 directory, then run `make`.
+1. Read `posix-poll.c`, the simplest example.
+2. Read `posix-shared.c`,
+   which shows how a program connects libRBR to a serial port:
+   four callbacks, two buffers, and `RBRGen4_open()`.
+   To port the examples to your platform, this is the file to change.
+3. Read `posix-enable.c`,
+   then `posix-configure.h` and `posix-configure.c`,
+   which build the configuration it runs.
 
-## Tips before you start
-(1) Check the baud rate:
-The examples open the serial port at 115200 baud, the instrument default. If
-your instrument is configured for another rate, change the `cfsetospeed()`
-call in `posix-shared.c` to match (e.g. `B9600`). The baud rate is
-irrelevant over a USB connection.
+A first deployment, from an empty instrument to its data:
 
-(2) Confirm which port is in use:
-On Linux the instrument usually appears as `/dev/ttyUSB0` or `/dev/ttyACM0`.
-In Cygwin, if a terminal tool suggests `COM6`, it's most likely `/dev/ttyS5`;
-alternatively, run `ls /dev/ttyS*` and try each one.
+~~~{.sh}
+$ ./posix-prepare /dev/ttyACM0
+$ ./posix-enable /dev/ttyACM0
+$ ./posix-disable /dev/ttyACM0
+$ ./posix-download /dev/ttyACM0
+~~~
 
-(3) How to clean the built files:
-To clean the built .o files and executables, run `make clean` in this
-directory.
+## Building
 
-## Usage for each example
-File name     |  command to use it | things to know
-------------- | ------------- | -------------
-`posix-communications.c` | `./posix-communications <device>` | reports how the instrument is connected and powered, then puts it to sleep; writes nothing
-`posix-download.c` | `./posix-download <device>` | downloads one schedule's data from the dataset recorded by posix-enable; writes nothing
-`posix-enable-multiconfig.c` | `./posix-enable-multiconfig <device>` | **clears the instrument configuration**, defines ascent and park configurations, and enables the ascent one
-`posix-enable.c` | `./posix-enable <device>` | **clears the instrument configuration** and enables a deployment with a single schedule and configuration
-`posix-footprint.c` | `./posix-footprint` | prints the memory footprint of the library structures; no instrument needed
-`posix-generation.c` | `./posix-generation <device>` | reports the instrument generation
-`posix-poll.c` | `./posix-poll <device>` | polls on-demand samples; writes nothing
-`posix-stream.c` | `./posix-stream <device>` | **clears the instrument configuration**, enables a streaming deployment, prints samples until Ctrl-C, then disables
+Run `make` in this directory.
+It builds the library first if necessary.
+`make clean` removes what it built.
+
+## Before you run them
+
+* **Find the port.**
+  On Linux, the instrument usually appears as `/dev/ttyACM0` over USB,
+  and as `/dev/ttyUSB0` through a serial adapter.
+  In Cygwin, COM6 is `/dev/ttyS5`.
+* **Check the baud rate.**
+  The examples use 115200 baud, the instrument's default.
+  If yours is configured for another rate,
+  change it in `openSerialPort()`, in `posix-shared.c`.
+  Over USB, any rate works.
+* **Check the channels.**
+  Most examples measure `pressure_00` and `temperature_00`.
+  `posix-poll` lists the channels your instrument has;
+  change the labels at the top of an example to match.
+
+## The examples
+
+Each takes the instrument's port as its argument: `./posix-poll <device>`.
+The last column says what is different on the instrument afterwards.
+
+| Example | What it shows | What it changes |
+| ------- | ------------- | --------------- |
+| `posix-generation` | Identifying the instrument. | Nothing. |
+| `posix-poll` | Asking for samples: of every channel, then of pressure and temperature only. | Nothing. Works during a deployment. |
+| `posix-communications` | How the instrument is connected and powered, and putting it to sleep. | Nothing. It wakes at the next command, and a deployment goes on. |
+| `posix-prepare` | What to do once before a deployment. | Sets the clock to the computer's UTC time and its offset from UTC to 0, and turns the busy indicator on. Needs a disabled instrument. |
+| `posix-enable` | One deployment, which records pressure and temperature every second. | Creates a group, a sub-schedule, a schedule, a configuration and the dataset `ds_ascent`. **Leaves the instrument enabled and sampling.** See `--erase` below. |
+| `posix-enable-multiconfig` | Two configurations, and how to switch from one to the other. | Creates both configurations, records with the first for ten seconds into `ds_ascent`, then with the second into `ds_park`. **Leaves the instrument enabled and sampling.** See `--erase` below. |
+| `posix-disable` | Stopping a deployment. | Leaves the instrument disabled. The recorded data and the configuration stay. |
+| `posix-stream` | Printing samples as the instrument streams them, until Ctrl-C. | Creates a configuration and the dataset `ds_stream`, in which nothing is stored. Leaves the instrument disabled. See `--erase` below. |
+| `posix-download` | Downloading what `posix-enable` recorded, and the metadata which says how to read it. | Nothing. Writes two new files in the current directory: the samples, and the metadata of the dataset. Overwrites no file. |
+| `posix-direction` | Sampling fast on the way up and slowly on the way down, with sub-schedules, notifiers and messages. | Nothing: it creates a configuration, has the instrument verify it, and deletes what it created. Needs a disabled instrument, which allows windowing and sampling at 16 Hz. |
+| `posix-footprint` | How much memory the library's structures take. | Needs no instrument, and takes no argument. |
+
+### `--erase`
+
+`posix-enable`, `posix-enable-multiconfig` and `posix-stream`
+need an empty instrument.
+If it holds a dataset, a configuration, a schedule, a sub-schedule or a group,
+they say what it holds, change nothing and stop.
+
+To empty it first, add `--erase`:
+
+~~~{.sh}
+$ ./posix-enable /dev/ttyACM0 --erase
+~~~
+
+**This stops any deployment,
+and deletes every dataset (all the recorded data),
+configuration, schedule, sub-schedule and group on the instrument.**
+Download what you want to keep first.
+
+All three set the deployment gate to off,
+so that sampling starts as soon as the instrument is enabled.
+
+They also check, before they change anything,
+that the instrument has the channels they measure
+and that its clock is right.
+If it is not, run `posix-prepare`.
 
 ## Contributing
 

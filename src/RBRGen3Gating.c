@@ -124,15 +124,13 @@ RBRGen3Error RBRGen3_getThresholding(RBRGen3 *conn, RBRGen3Thresholding *thresho
 
 RBRGen3Error RBRGen3_setThresholding(RBRGen3 *conn, const RBRGen3Thresholding *threshold)
 {
-    if (threshold->channelSelection < RBRGEN3_THRESHOLD_CHANNEL_BY_INDEX ||
-        threshold->channelSelection > RBRGEN3_THRESHOLD_CHANNEL_BY_LABEL ||
+    if ((unsigned int) threshold->channelSelection > RBRGEN3_THRESHOLD_CHANNEL_BY_LABEL ||
         (threshold->channelSelection == RBRGEN3_THRESHOLD_CHANNEL_BY_INDEX &&
          threshold->channelIndex < 1) ||
         (threshold->channelSelection == RBRGEN3_THRESHOLD_CHANNEL_BY_LABEL &&
          (conn->generation == RBRCOMMON_LOGGER2 || strlen(threshold->channelLabel) == 0)) ||
-        threshold->condition < RBRGEN3_THRESHOLDING_ABOVE ||
-        threshold->condition > RBRGEN3_THRESHOLDING_BELOW || threshold->interval <= 0 ||
-        threshold->interval > RBRGEN3_SAMPLING_PERIOD_MAX ||
+        (unsigned int) threshold->condition > RBRGEN3_THRESHOLDING_BELOW ||
+        threshold->interval <= 0 || threshold->interval > RBRGEN3_SAMPLING_PERIOD_MAX ||
         (threshold->interval >= 1000 && threshold->interval % 1000 != 0)) {
         return RBRGEN3_INVALID_PARAMETER_VALUE;
     }

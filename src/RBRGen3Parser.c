@@ -188,14 +188,18 @@ static RBRGen3Error RBRGen3Parser_parseEPEvents(RBRGen3Parser *parser, const uin
         memset(event, 0, sizeof(RBRGen3Event));
 
         event->type = *(uint8_t *) (data + *size + EP_EVENT_TYPE_OFFSET);
-        event->timestamp = *(RBRGen3DateTime *) (data + *size + EP_EVENT_TIMESTAMP_OFFSET);
+        /* Copied, since the data may not be aligned for a wider read. */
+        memcpy(
+            &event->timestamp, data + *size + EP_EVENT_TIMESTAMP_OFFSET, sizeof(event->timestamp));
         switch (event->type) {
         case RBRGEN3_EVENT_START_OF_REGIME_BIN:
         case RBRGEN3_EVENT_BEGIN_PROFILING_UP_CAST:
         case RBRGEN3_EVENT_BEGIN_PROFILING_DOWN_CAST:
         case RBRGEN3_EVENT_END_OF_PROFILING_CAST:
             event->auxiliaryDataLength = 1;
-            event->auxiliaryData[0] = *(uint32_t *) (data + *size + EP_EVENT_PAYLOAD_OFFSET);
+            memcpy(&event->auxiliaryData[0],
+                   data + *size + EP_EVENT_PAYLOAD_OFFSET,
+                   sizeof(event->auxiliaryData[0]));
             break;
         default:
             event->auxiliaryDataLength = 0;
@@ -227,13 +231,16 @@ static RBRGen3Error RBRGen3Parser_parseEPSamples(RBRGen3Parser *parser, const ui
     for (; sampleSize <= maxSize - *size; *size += sampleSize) {
         memset(sample->readings, 0, (size_t) sample->size * sizeof(*sample->readings));
 
-        sample->timestamp = *(RBRGen3DateTime *) (data + *size);
+        /* Copied, since the data may not be aligned for a wider read. */
+        memcpy(&sample->timestamp, data + *size, EP_SAMPLE_TIMESTAMP_SIZE);
         sample->channelCount = stored;
         sample->readingsDropped = stored < channels;
         for (int32_t channel = 0; channel < stored; ++channel) {
-            sample->readings[channel] =
-                (double) *(float *) (data + *size + EP_SAMPLE_TIMESTAMP_SIZE +
-                                     channel * EP_SAMPLE_READING_SIZE);
+            float reading;
+            memcpy(&reading,
+                   data + *size + EP_SAMPLE_TIMESTAMP_SIZE + channel * EP_SAMPLE_READING_SIZE,
+                   sizeof(reading));
+            sample->readings[channel] = (double) reading;
         }
 
         if (parser->callbacks.sample != NULL) {

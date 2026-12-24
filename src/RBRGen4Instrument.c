@@ -14,7 +14,7 @@
 #include <string.h>
 /* Required for snprintf. */
 #include <stdio.h>
-/* Required for strtod, strtol. */
+/* Required for strtol. */
 #include <stdlib.h>
 
 #include "RBRGen4.h"
@@ -28,11 +28,9 @@ const char *RBRGen4InstrumentState_name(RBRGen4InstrumentState state)
         return "disabled";
     case RBRGEN4_INSTRUMENT_STATE_ENABLED:
         return "enabled";
-    case RBRGEN4_INSTRUMENT_STATE_COUNT:
-        return "instrument state count";
     case RBRGEN4_UNKNOWN_INSTRUMENT_STATE:
     default:
-        return "unknown instrument state";
+        return "unknown";
     }
 }
 
@@ -75,14 +73,12 @@ const char *RBRGen4PowerSource_name(RBRGen4PowerSource source)
     case RBRGEN4_POWER_SOURCE_USB:
         return "usb";
     case RBRGEN4_POWER_SOURCE_INTERNAL:
-        return "int";
+        return "internal";
     case RBRGEN4_POWER_SOURCE_EXTERNAL:
-        return "ext";
-    case RBRGEN4_POWER_SOURCE_COUNT:
-        return "power source count";
+        return "external";
     case RBRGEN4_UNKNOWN_POWER_SOURCE:
     default:
-        return "unknown power source";
+        return "unknown";
     }
 }
 
@@ -127,10 +123,10 @@ const char *RBRGen4InternalBatteryType_name(RBRGen4InternalBatteryType type)
         return "linimnco";
     case RBRGEN4_INTERNAL_BATTERY_NIMH:
         return "nimh";
-    case RBRGEN4_INTERNAL_BATTERY_COUNT:
-        return "internal battery type count";
+    case RBRGEN4_INTERNAL_BATTERY_OTHER:
+        return "other";
     default:
-        return "unknown internal battery type";
+        return "unknown";
     }
 }
 
@@ -149,10 +145,10 @@ const char *RBRGen4InternalBatteryType_displayName(RBRGen4InternalBatteryType ty
         return "Li-NiMnCo";
     case RBRGEN4_INTERNAL_BATTERY_NIMH:
         return "NiMH";
-    case RBRGEN4_INTERNAL_BATTERY_COUNT:
-        return "internal battery type count";
+    case RBRGEN4_INTERNAL_BATTERY_OTHER:
+        return "other";
     default:
-        return "unknown internal battery type";
+        return "unknown";
     }
 }
 
@@ -171,7 +167,7 @@ RBRGen4Error RBRGen4_getPowerInternal(RBRGen4 *conn, RBRGen4PowerInternal *power
         if (parameter.key == NULL || parameter.value == NULL) {
             break;
         } else if (strcmp(parameter.key, "voltage") == 0) {
-            power->voltage = strtod(parameter.value, NULL);
+            power->voltage = RBRGen4_parseReal(parameter.value);
         } else if (strcmp(parameter.key, "batterytype") == 0) {
             for (int i = 0; i < RBRGEN4_INTERNAL_BATTERY_COUNT; i++) {
                 if (strcmp(RBRGen4InternalBatteryType_name(i), parameter.value) == 0) {
@@ -180,7 +176,7 @@ RBRGen4Error RBRGen4_getPowerInternal(RBRGen4 *conn, RBRGen4PowerInternal *power
                 }
             }
         } else if (strcmp(parameter.key, "used") == 0) {
-            power->used = strtod(parameter.value, NULL);
+            power->used = RBRGen4_parseReal(parameter.value);
         }
     }
 
@@ -190,7 +186,7 @@ RBRGen4Error RBRGen4_getPowerInternal(RBRGen4 *conn, RBRGen4PowerInternal *power
 RBRGen4Error RBRGen4_setPowerInternalBatteryType(RBRGen4 *conn,
                                                  const RBRGen4InternalBatteryType type)
 {
-    if (type < 0 || type >= RBRGEN4_INTERNAL_BATTERY_COUNT) {
+    if (type >= RBRGEN4_INTERNAL_BATTERY_COUNT) {
         return RBRGEN4_INVALID_PARAMETER_VALUE;
     }
 
@@ -228,10 +224,8 @@ const char *RBRGen4ExternalBatteryType_name(RBRGen4ExternalBatteryType type)
         return "fermata_nimh";
     case RBRGEN4_EXTERNAL_BATTERY_OTHER:
         return "other";
-    case RBRGEN4_EXTERNAL_BATTERY_COUNT:
-        return "external battery type count";
     default:
-        return "unknown external battery type";
+        return "unknown";
     }
 }
 
@@ -260,10 +254,8 @@ const char *RBRGen4ExternalBatteryType_displayName(RBRGen4ExternalBatteryType ty
         return "RBRfermata NiMH";
     case RBRGEN4_EXTERNAL_BATTERY_OTHER:
         return "other";
-    case RBRGEN4_EXTERNAL_BATTERY_COUNT:
-        return "external battery type count";
     default:
-        return "unknown external battery type";
+        return "unknown";
     }
 }
 
@@ -282,7 +274,7 @@ RBRGen4Error RBRGen4_getPowerExternal(RBRGen4 *conn, RBRGen4PowerExternal *power
         if (parameter.key == NULL || parameter.value == NULL) {
             break;
         } else if (strcmp(parameter.key, "voltage") == 0) {
-            power->voltage = strtod(parameter.value, NULL);
+            power->voltage = RBRGen4_parseReal(parameter.value);
         } else if (strcmp(parameter.key, "batterytype") == 0) {
             for (int i = 0; i < RBRGEN4_EXTERNAL_BATTERY_COUNT; i++) {
                 if (strcmp(RBRGen4ExternalBatteryType_name(i), parameter.value) == 0) {
@@ -291,7 +283,7 @@ RBRGen4Error RBRGen4_getPowerExternal(RBRGen4 *conn, RBRGen4PowerExternal *power
                 }
             }
         } else if (strcmp(parameter.key, "used") == 0) {
-            power->used = strtod(parameter.value, NULL);
+            power->used = RBRGen4_parseReal(parameter.value);
         }
     }
 
@@ -301,7 +293,7 @@ RBRGen4Error RBRGen4_getPowerExternal(RBRGen4 *conn, RBRGen4PowerExternal *power
 RBRGen4Error RBRGen4_setPowerExternalBatteryType(RBRGen4 *conn,
                                                  const RBRGen4ExternalBatteryType type)
 {
-    if (type < 0 || type >= RBRGEN4_EXTERNAL_BATTERY_COUNT) {
+    if (type >= RBRGEN4_EXTERNAL_BATTERY_COUNT) {
         return RBRGEN4_INVALID_PARAMETER_VALUE;
     }
 
@@ -314,32 +306,10 @@ RBRGen4Error RBRGen4_resetPowerExternalUsed(RBRGen4 *conn)
     return RBRGen4_converse(conn, "instrument power external used=0");
 }
 
-/**
- * \brief Resolve a `datatype` parameter value to its enum member.
- *
- * Matched against RBRGen4DataType_name() so that the accepted
- * spellings cannot drift from the ones the library emits.
- *
- * \param [in] value the parameter value reported by the instrument
- * \return the corresponding data type
- * \return #RBRGEN4_UNKNOWN_DATA_TYPE when the value is unrecognized
- */
-static RBRGen4DataType RBRGen4DataType_parse(const char *value)
-{
-    for (int32_t dataType = 0; dataType < RBRGEN4_DATA_TYPE_COUNT; ++dataType) {
-        if (strcmp(value, RBRGen4DataType_name((RBRGen4DataType) dataType)) == 0) {
-            return (RBRGen4DataType) dataType;
-        }
-    }
-
-    return RBRGEN4_UNKNOWN_DATA_TYPE;
-}
-
 RBRGen4Error RBRGen4_getInstrument(RBRGen4 *conn, RBRGen4Instrument *instrumentInfo)
 {
     memset(instrumentInfo, 0, sizeof(RBRGen4Instrument));
     instrumentInfo->state = RBRGEN4_UNKNOWN_INSTRUMENT_STATE;
-    instrumentInfo->dataType = RBRGEN4_UNKNOWN_DATA_TYPE;
 
     RBR_TRY(RBRGen4_converse(conn, "instrument"));
 
@@ -373,8 +343,6 @@ RBRGen4Error RBRGen4_getInstrument(RBRGen4 *conn, RBRGen4Instrument *instrumentI
             instrumentInfo->fwType = strtol(parameter.value, NULL, 10);
         } else if (strcmp(parameter.key, "fwlock") == 0) {
             instrumentInfo->fwLock = (strcmp(parameter.value, "on") == 0);
-        } else if (strcmp(parameter.key, "datatype") == 0) {
-            instrumentInfo->dataType = RBRGen4DataType_parse(parameter.value);
         } else if (strcmp(parameter.key, "name") == 0) {
             snprintf(instrumentInfo->name, sizeof(instrumentInfo->name), "%s", parameter.value);
         } else if (strcmp(parameter.key, "apiversion") == 0) {
@@ -391,7 +359,6 @@ RBRGen4Error RBRGen4_getInstrument(RBRGen4 *conn, RBRGen4Instrument *instrumentI
 RBRGen4Error RBRGen4_getOutputFormat(RBRGen4 *conn, RBRGen4OutputFormat *outputFormat)
 {
     memset(outputFormat, 0, sizeof(RBRGen4OutputFormat));
-    outputFormat->dataType = RBRGEN4_UNKNOWN_DATA_TYPE;
 
     RBR_TRY(RBRGen4_converse(conn, "instrument outputformat"));
 
@@ -414,8 +381,6 @@ RBRGen4Error RBRGen4_getOutputFormat(RBRGen4 *conn, RBRGen4OutputFormat *outputF
             outputFormat->dateTime = enabled;
         } else if (strcmp(parameter.key, "crc") == 0) {
             outputFormat->crc = enabled;
-        } else if (strcmp(parameter.key, "datatype") == 0) {
-            outputFormat->dataType = RBRGen4DataType_parse(parameter.value);
         }
     }
 
@@ -429,18 +394,12 @@ RBRGen4Error RBRGen4_getOutputFormat(RBRGen4 *conn, RBRGen4OutputFormat *outputF
 
 RBRGen4Error RBRGen4_setOutputFormat(RBRGen4 *conn, const RBRGen4OutputFormat *outputFormat)
 {
-    if (outputFormat->dataType < 0 || outputFormat->dataType >= RBRGEN4_DATA_TYPE_COUNT) {
-        return RBRGEN4_INVALID_PARAMETER_VALUE;
-    }
-
     RBR_TRY(RBRGen4_converse(conn,
-                             "instrument outputformat sn=%s schedulelabel=%s datetime=%s"
-                             " crc=%s datatype=%s",
+                             "instrument outputformat sn=%s schedulelabel=%s datetime=%s crc=%s",
                              outputFormat->sn ? "on" : "off",
                              outputFormat->scheduleLabel ? "on" : "off",
                              outputFormat->dateTime ? "on" : "off",
-                             outputFormat->crc ? "on" : "off",
-                             RBRGen4DataType_name(outputFormat->dataType)));
+                             outputFormat->crc ? "on" : "off"));
 
     conn->outputFormat = *outputFormat;
 

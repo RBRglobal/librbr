@@ -7,252 +7,297 @@
 /**
  * \file posix-shared.c
  *
- * \brief Shared functions used by the libRBR POSIX examples.
+ * \brief Connecting to an instrument with either generation's API.
+ *
+ * Both generations read and write through the same few functions. The
+ * callbacks which follow only translate their results into each API's types.
  */
 
-/* Prerequisite for clock_gettime, struct timespec in time.h. */
+/* Required for clock_gettime, nanosleep. */
 #define _POSIX_C_SOURCE 200112L
 
-/* Required for open. */
+#include <errno.h>
 #include <fcntl.h>
-/* Required for memset. */
+#include <stdio.h>
 #include <string.h>
-/* Required for select. */
 #include <sys/select.h>
-/* Required for open. */
-#include <sys/stat.h>
-/* Required for tcsetattr, struct termios. */
 #include <termios.h>
-/* Required for clock_gettime, nanosleep, struct timespec. */
 #include <time.h>
-/* Required for read, write. */
 #include <unistd.h>
 
 #include "posix-shared.h"
 
-int openSerialFd(const char *devicePath)
+/* The longest wait for the instrument's reply to a command. */
+#define COMMAND_TIMEOUT_MSEC 10000
+
+/* The longest wait for the serial port to accept data. */
+#define WRITE_TIMEOUT_MSEC 4000
+
+/* How long to wait for the serial port to deliver data.
+ *
+ * The two libraries differ here. When there is nothing, a Gen4 callback returns
+ * after a moment with a size of 0, and libRBR calls again until the command
+ * timeout. A Gen3 callback must wait itself, then return RBRGEN3_TIMEOUT: a
+ * Gen3 download would ask forever for data which never comes. */
+#define GEN3_READ_WAIT_MSEC 4000
+#define GEN4_READ_WAIT_MSEC 100
+
+/* == The serial port and the clock == */
+
+int openSerialPort(const char *devicePath)
 {
-    int instrumentFd;
-    if ((instrumentFd = open(devicePath, O_RDWR | O_NOCTTY)) < 0) {
-        return -1;
-    }
-
-    struct termios portSettings;
-    memset(&portSettings, 0, sizeof(struct termios));
-    portSettings.c_iflag = 0;
-    portSettings.c_oflag = 0;
-    portSettings.c_cflag = CS8 | CLOCAL | CREAD;
-    portSettings.c_lflag = 0;
-    portSettings.c_cc[VMIN] = 0;
-    portSettings.c_cc[VTIME] = INSTRUMENT_CHARACTER_TIMEOUT_MSEC / 100;
-
+/* POSIX names no rate above 38400 baud, and macOS hides the higher ones from a
+ * program which defines _POSIX_C_SOURCE. There, the constant is the rate. */
 #ifndef B115200
-/* POSIX technically only defines termios baud rates up to 38,400 baud. On most
- * platforms (Linux/Cygwin), higher baud rates are defined regardless (and on
- * Cygwin, the baud rate constants are not the literal baud rates). However,
- * the macOS termios headers guard the extended baud rate definitions with a
- * check for whether _POSIX_C_SOURCE has been left undefined. Technically, we
- * should use the IOSSIOSPEED ioctl to use arbitrary baud rates higher than
- * 38,400 baud on macOS, but defining the constant ourselves should be safe
- * enough: the constant definition _can_ be found in the termios headers (just
- * for different preconditions) and is nearly guaranteed not to change (as
- * doing so would break a vast number of existing applications). And this
- * approach is more platform-generic than an ioctl. */
 #define B115200 115200
 #endif
-
-    /* The instrument default; irrelevant over USB. */
-    cfsetospeed(&portSettings, B115200);
-
-    /* Input baud rate of 0 causes the output baud rate to be used. */
-    cfsetispeed(&portSettings, B0);
-
-    if (tcsetattr(instrumentFd, TCSANOW, &portSettings) < 0) {
-        close(instrumentFd);
+    int fd = open(devicePath, O_RDWR | O_NOCTTY);
+    if (fd < 0) {
+        fprintf(stderr, "Failed to open %s: %s\n", devicePath, strerror(errno));
         return -1;
     }
-    return instrumentFd;
-}
 
-/*
- * The Gen3 and Gen4 callback signatures differ only in the connection and
- * error types they carry, so the actual communication with the instrument is
- * implemented once here; the per-generation callbacks below are thin
- * wrappers that translate to/from the right types.
- */
-
-/** \brief The outcome of a raw I/O operation, generation-independent. */
-typedef enum RawIoStatus {
-    RAW_IO_SUCCESS,
-    RAW_IO_TIMEOUT,
-    RAW_IO_ERROR,
-} RawIoStatus;
-
-static int64_t rawTime(void)
-{
-    struct timespec result;
-    clock_gettime(CLOCK_MONOTONIC, &result);
-    return (result.tv_sec * 1000) + (result.tv_nsec / 1000000);
-}
-
-static void rawSleep(int64_t time)
-{
-    struct timespec sleep = {
-        .tv_sec = time / 1000,
-        .tv_nsec = (time % 1000) * 1000000,
-    };
-    nanosleep(&sleep, NULL);
-}
-
-static RawIoStatus rawRead(int fd, void *data, int32_t *size)
-{
-    /* A select() call to enforce a read timeout is unnecessary because we
-     * configured the serial port in noncanonical mode and specified a read
-     * timeout on the port itself. */
-    *size = read(fd, data, *size);
-    if (*size == 0) {
-        return RAW_IO_TIMEOUT;
-    } else if (*size < 0) {
-        return RAW_IO_ERROR;
-    } else {
-        return RAW_IO_SUCCESS;
+    struct termios settings;
+    memset(&settings, 0, sizeof(settings));
+    settings.c_cflag = CS8 | CLOCAL | CREAD;
+    /* read() returns at once, with or without data: readPort() does the
+     * waiting. */
+    settings.c_cc[VMIN] = 0;
+    settings.c_cc[VTIME] = 0;
+    /* The Gen4 default rate. Change it to match your instrument; over USB, any
+     * rate works. */
+    cfsetospeed(&settings, B115200);
+    /* 0 means the same rate as the output. */
+    cfsetispeed(&settings, B0);
+    if (tcsetattr(fd, TCSANOW, &settings) < 0) {
+        fprintf(stderr, "Failed to configure %s: %s\n", devicePath, strerror(errno));
+        close(fd);
+        return -1;
     }
+    return fd;
 }
 
-static RawIoStatus rawWrite(int fd, const void *const data, int32_t size)
+typedef enum PortStatus {
+    PORT_OK,
+    PORT_TIMEOUT,
+    PORT_ERROR,
+} PortStatus;
+
+/* Wait until the port can be read, or written. */
+static PortStatus waitForPort(int fd, bool toWrite, int32_t waitMsec)
 {
-    const uint8_t *const byteData = (const uint8_t *const) data;
-    int32_t written = 0;
-
-    fd_set instrumentFdSet;
-    FD_ZERO(&instrumentFdSet);
-    /* We don't need to FD_SET on every loop iteration because there's only one
-     * fd in the set, and we immediately return an error if it's omitted from
-     * the response. */
-    FD_SET(fd, &instrumentFdSet);
-
-    struct timeval writeTimeout;
-
-    while (written < size) {
-        /* select() may (and on Linux, does) update the timeout argument with
-         * how much of the timeout remained upon return. We want every check to
-         * have the same timeout, so we'll reset it before each use. */
-        writeTimeout = (struct timeval) {
-            .tv_sec = INSTRUMENT_CHARACTER_TIMEOUT_MSEC / 1000,
-            .tv_usec = (INSTRUMENT_CHARACTER_TIMEOUT_MSEC % 1000) * 1000,
+    int ready;
+    do {
+        fd_set ports;
+        FD_ZERO(&ports);
+        FD_SET(fd, &ports);
+        struct timeval timeout = {
+            .tv_sec = waitMsec / 1000,
+            .tv_usec = (waitMsec % 1000) * 1000,
         };
+        ready = select(fd + 1, toWrite ? NULL : &ports, toWrite ? &ports : NULL, NULL, &timeout);
+        /* A signal is not a failure of the port. */
+    } while (ready < 0 && errno == EINTR);
 
-        /* We could just loop on write(), but we want to enforce a timeout, so
-         * select() kills two birds with one stone: making sure the output
-         * device is ready to be written to, and handling the timeout. */
-        int instrumentReady = select(fd + 1, NULL, &instrumentFdSet, NULL, &writeTimeout);
-        if (instrumentReady < 0) {
-            return RAW_IO_ERROR;
-        } else if (instrumentReady == 0) {
-            return RAW_IO_TIMEOUT;
-        }
-
-        int32_t chunkWritten = write(fd, byteData + written, size - written);
-        /* select() told us we were good to go, so a 0-byte write is probably
-         * an error, not just an unready device. */
-        if (chunkWritten <= 0) {
-            return RAW_IO_ERROR;
-        }
-
-        written += chunkWritten;
+    if (ready < 0) {
+        return PORT_ERROR;
     }
-
-    return RAW_IO_SUCCESS;
+    return ready == 0 ? PORT_TIMEOUT : PORT_OK;
 }
 
-RBRGen3Error gen3InstrumentTime(const RBRGen3 *conn, RBRGen3DateTime *time)
+/* Read up to `*size` bytes, and set `*size` to how many there were. */
+static PortStatus readPort(int fd, void *data, int32_t *size, int32_t waitMsec)
 {
-    /* Unused. */
-    (void) conn;
+    PortStatus status = waitForPort(fd, false, waitMsec);
+    if (status != PORT_OK) {
+        return status;
+    }
+    ssize_t count = read(fd, data, *size);
+    if (count <= 0) {
+        /* Ready, and yet nothing to read: the port has gone. */
+        return PORT_ERROR;
+    }
+    *size = (int32_t) count;
+    return PORT_OK;
+}
 
-    *time = rawTime();
+/* Write all of `data`. */
+static PortStatus writePort(int fd, const void *data, int32_t size)
+{
+    const uint8_t *next = data;
+    while (size > 0) {
+        PortStatus status = waitForPort(fd, true, WRITE_TIMEOUT_MSEC);
+        if (status != PORT_OK) {
+            return status;
+        }
+
+        ssize_t count = write(fd, next, size);
+        if (count < 0 && errno == EINTR) {
+            continue;
+        } else if (count <= 0) {
+            return PORT_ERROR;
+        }
+        next += count;
+        size -= (int32_t) count;
+    }
+    return PORT_OK;
+}
+
+static int64_t nowMsec(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    /* The cast matters where time_t has 32 bits: without it, the product
+     * overflows after 25 days. */
+    return ((int64_t) now.tv_sec * 1000) + (now.tv_nsec / 1000000);
+}
+
+static void sleepMsec(int64_t msec)
+{
+    struct timespec duration = {
+        .tv_sec = msec / 1000,
+        .tv_nsec = (msec % 1000) * 1000000,
+    };
+    /* After a signal, sleep for what remains. */
+    while (nanosleep(&duration, &duration) < 0 && errno == EINTR) {
+    }
+}
+
+/* == Gen3 == */
+
+static RBRGen3Error toGen3Error(PortStatus status)
+{
+    switch (status) {
+    case PORT_OK:
+        return RBRGEN3_SUCCESS;
+    case PORT_TIMEOUT:
+        return RBRGEN3_TIMEOUT;
+    default:
+        return RBRGEN3_CALLBACK_ERROR;
+    }
+}
+
+static RBRGen3Error readGen3(const RBRGen3 *conn, void *data, int32_t *size)
+{
+    const int fd = *(int *) RBRGen3_getUserData(conn);
+    return toGen3Error(readPort(fd, data, size, GEN3_READ_WAIT_MSEC));
+}
+
+static RBRGen3Error writeGen3(const RBRGen3 *conn, const void *const data, int32_t size)
+{
+    return toGen3Error(writePort(*(int *) RBRGen3_getUserData(conn), data, size));
+}
+
+static RBRGen3Error timeGen3(const RBRGen3 *conn, RBRGen3DateTime *time)
+{
+    (void) conn;
+    *time = nowMsec();
     return RBRGEN3_SUCCESS;
 }
 
-RBRGen3Error gen3InstrumentSleep(const RBRGen3 *conn, RBRGen3DateTime time)
+static RBRGen3Error sleepGen3(const RBRGen3 *conn, RBRGen3DateTime time)
 {
-    /* Unused. */
     (void) conn;
-
-    rawSleep(time);
+    sleepMsec(time);
     return RBRGEN3_SUCCESS;
 }
 
-RBRGen3Error gen3InstrumentRead(const RBRGen3 *conn, void *data, int32_t *size)
+RBRGen3Error openGen3(RBRGen3 *conn, int *fd, Buffers *buffers)
 {
-    int *instrumentFd = (int *) RBRGen3_getUserData(conn);
+    const RBRGen3Environment environment = {
+        .read = readGen3,
+        .write = writeGen3,
+        .time = timeGen3,
+        .sleep = sleepGen3,
+        .command = buffers->command,
+        .commandCapacity = sizeof(buffers->command),
+        .response = buffers->response,
+        .responseCapacity = sizeof(buffers->response),
+    };
+    return RBRGen3_open(conn, &environment, COMMAND_TIMEOUT_MSEC, fd);
+}
 
-    switch (rawRead(*instrumentFd, data, size)) {
-    case RAW_IO_TIMEOUT:
-        return RBRGEN3_TIMEOUT;
-    case RAW_IO_ERROR:
-        return RBRGEN3_CALLBACK_ERROR;
-    default:
-        return RBRGEN3_SUCCESS;
+void printGen3Error(const RBRGen3 *conn, RBRGen3Error err, const char *action)
+{
+    fprintf(stderr, "Failed to %s: %s\n", action, RBRGen3Error_name(err));
+    if (err == RBRGEN3_HARDWARE_ERROR) {
+        const RBRGen3HardwareError number = RBRGen3_getLastHardwareError(conn);
+        const char *message = RBRGen3_getLastHardwareErrorMessage(conn);
+        fprintf(stderr,
+                "The instrument says: %s (%d)\n",
+                message != NULL ? message : RBRGen3HardwareError_name(number),
+                (int) number);
     }
 }
 
-RBRGen3Error gen3InstrumentWrite(const RBRGen3 *conn, const void *const data, int32_t size)
-{
-    int *instrumentFd = (int *) RBRGen3_getUserData(conn);
+/* == Gen4 == */
 
-    switch (rawWrite(*instrumentFd, data, size)) {
-    case RAW_IO_TIMEOUT:
-        return RBRGEN3_TIMEOUT;
-    case RAW_IO_ERROR:
-        return RBRGEN3_CALLBACK_ERROR;
+static RBRGen4Error toGen4Error(PortStatus status)
+{
+    switch (status) {
+    case PORT_OK:
+        return RBRGEN4_SUCCESS;
+    case PORT_TIMEOUT:
+        return RBRGEN4_TIMEOUT;
     default:
-        return RBRGEN3_SUCCESS;
+        return RBRGEN4_CALLBACK_ERROR;
     }
 }
 
-RBRGen4Error gen4InstrumentTime(const RBRGen4 *conn, RBRGen4DateTime *time)
+static RBRGen4Error readGen4(const RBRGen4 *conn, void *data, int32_t *size)
 {
-    /* Unused. */
+    const int fd = *(int *) RBRGen4_getUserData(conn);
+    PortStatus status = readPort(fd, data, size, GEN4_READ_WAIT_MSEC);
+    if (status == PORT_TIMEOUT) {
+        *size = 0;
+        return RBRGEN4_SUCCESS;
+    }
+    return toGen4Error(status);
+}
+
+static RBRGen4Error writeGen4(const RBRGen4 *conn, const void *const data, int32_t size)
+{
+    return toGen4Error(writePort(*(int *) RBRGen4_getUserData(conn), data, size));
+}
+
+static RBRGen4Error timeGen4(const RBRGen4 *conn, RBRGen4DateTime *time)
+{
     (void) conn;
-
-    *time = rawTime();
+    *time = nowMsec();
     return RBRGEN4_SUCCESS;
 }
 
-RBRGen4Error gen4InstrumentSleep(const RBRGen4 *conn, RBRGen4DateTime time)
+static RBRGen4Error sleepGen4(const RBRGen4 *conn, RBRGen4DateTime time)
 {
-    /* Unused. */
     (void) conn;
-
-    rawSleep(time);
+    sleepMsec(time);
     return RBRGEN4_SUCCESS;
 }
 
-RBRGen4Error gen4InstrumentRead(const RBRGen4 *conn, void *data, int32_t *size)
+RBRGen4Error openGen4(RBRGen4 *conn, int *fd, Buffers *buffers)
 {
-    int *instrumentFd = (int *) RBRGen4_getUserData(conn);
-
-    switch (rawRead(*instrumentFd, data, size)) {
-    case RAW_IO_TIMEOUT:
-        return RBRGEN4_TIMEOUT;
-    case RAW_IO_ERROR:
-        return RBRGEN4_CALLBACK_ERROR;
-    default:
-        return RBRGEN4_SUCCESS;
-    }
+    const RBRGen4Environment environment = {
+        .read = readGen4,
+        .write = writeGen4,
+        .time = timeGen4,
+        .sleep = sleepGen4,
+        .command = buffers->command,
+        .commandCapacity = sizeof(buffers->command),
+        .response = buffers->response,
+        .responseCapacity = sizeof(buffers->response),
+    };
+    return RBRGen4_open(conn, &environment, COMMAND_TIMEOUT_MSEC, fd);
 }
 
-RBRGen4Error gen4InstrumentWrite(const RBRGen4 *conn, const void *const data, int32_t size)
+void printGen4Error(const RBRGen4 *conn, RBRGen4Error err, const char *action)
 {
-    int *instrumentFd = (int *) RBRGen4_getUserData(conn);
-
-    switch (rawWrite(*instrumentFd, data, size)) {
-    case RAW_IO_TIMEOUT:
-        return RBRGEN4_TIMEOUT;
-    case RAW_IO_ERROR:
-        return RBRGEN4_CALLBACK_ERROR;
-    default:
-        return RBRGEN4_SUCCESS;
+    fprintf(stderr, "Failed to %s: %s\n", action, RBRGen4Error_name(err));
+    if (err == RBRGEN4_HARDWARE_ERROR) {
+        const RBRGen4HardwareError number = RBRGen4_getLastHardwareError(conn);
+        const char *message = RBRGen4_getLastHardwareErrorMessage(conn);
+        fprintf(stderr,
+                "The instrument says: %s (%d)\n",
+                message != NULL ? message : RBRGen4HardwareError_name(number),
+                (int) number);
     }
 }
