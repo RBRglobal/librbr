@@ -911,6 +911,7 @@ TEST_LOGGER4(poolsRejectMissingStorage)
     RBRGen4Schedule schedules[1];
     RBRGen4Subschedule subschedules[1];
     RBRGen4Message messages[1];
+    RBRGen4Notifier notifiers[1];
     const int32_t sizes[] = {1, 0, -1};
     RBRGen4Error err;
 
@@ -929,6 +930,10 @@ TEST_LOGGER4(poolsRejectMissingStorage)
             .size = sizes[i],
             .pool = noPool ? NULL : messages,
         };
+        RBRGen4NotifierPool notifierPool = {
+            .size = sizes[i],
+            .pool = noPool ? NULL : notifiers,
+        };
 
         TestIOBuffers_init(buffers, "", 0);
         err = RBRGen4_getChannelPool(conn, &channelPool);
@@ -945,6 +950,8 @@ TEST_LOGGER4(poolsRejectMissingStorage)
         TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
         err = RBRGen4_getMessagePool(conn, &messagePool);
         TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
+        err = RBRGen4_getNotifierPool(conn, &notifierPool);
+        TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
         TEST_ASSERT_STR_EQ("", buffers->writeBuffer);
     }
 
@@ -960,6 +967,7 @@ TEST_LOGGER4(poolEntriesAreRefusedBySetters)
     RBRGEN4_SCHEDULE_POOL_DECL(schedules, 2);
     RBRGEN4_SUBSCHEDULE_POOL_DECL(subschedules, 2);
     RBRGEN4_MESSAGE_POOL_DECL(messages, 2);
+    RBRGEN4_NOTIFIER_POOL_DECL(notifiers, 2);
     RBRGen4Error err;
 
     TestIOBuffers_init(buffers, "schedule count=2 maxcount=8 list=a_1|a_2" RESPONSE_TERMINATOR, 0);
@@ -975,18 +983,25 @@ TEST_LOGGER4(poolEntriesAreRefusedBySetters)
     err = RBRGen4_getMessagePool(conn, &messages);
     TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
 
+    TestIOBuffers_init(buffers, "notifier count=2 maxcount=8 list=a_1|a_2" RESPONSE_TERMINATOR, 0);
+    err = RBRGen4_getNotifierPool(conn, &notifiers);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+
     TestIOBuffers_init(buffers, "", 0);
     for (int32_t i = 0; i < 2; ++i) {
         const char *label = i == 0 ? "a_1" : "a_2";
         TEST_ASSERT_STR_EQ(label, schedules.pool[i].label);
         TEST_ASSERT_STR_EQ(label, subschedules.pool[i].label);
         TEST_ASSERT_STR_EQ(label, messages.pool[i].label);
+        TEST_ASSERT_STR_EQ(label, notifiers.pool[i].label);
 
         err = RBRGen4_setSchedule(conn, &schedules.pool[i], NULL, NULL, NULL);
         TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
         err = RBRGen4_setSubschedule(conn, &subschedules.pool[i], NULL, NULL);
         TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
         err = RBRGen4_setMessage(conn, &messages.pool[i]);
+        TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
+        err = RBRGen4_setNotifier(conn, &notifiers.pool[i]);
         TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
     }
     TEST_ASSERT_STR_EQ("", buffers->writeBuffer);
@@ -6256,6 +6271,836 @@ TEST_LOGGER4(messagePostEmptyLabel)
     RBRGen4Error err = RBRGen4_postMessage(conn, "");
     TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
     TEST_ASSERT_STR_EQ("", buffers->writeBuffer);
+
+    return true;
+}
+
+/* The notifier pool, as every pool: only each notifier's label is reported,
+ * and the rest of every entry reads as not reported, whatever an earlier read
+ * left in it. */
+TEST_LOGGER4(notifierlist)
+{
+    RBRGEN4_NOTIFIER_POOL_DECL(actual, POOL_SIZE);
+    snprintf(actualBuffer[0].reference, sizeof(actualBuffer[0].reference), "%s", "s_1.temp");
+    actualBuffer[1].value = 2.5f;
+    snprintf(actualBuffer[2].label, sizeof(actualBuffer[2].label), "%s", "n_old");
+    snprintf(actualBuffer[2].message, sizeof(actualBuffer[2].message), "%s", "m_old");
+
+    TestIOBuffers_init(buffers, "notifier count=2 maxcount=2 list=n_1|n_2" RESPONSE_TERMINATOR, 0);
+
+    RBRGen4Error err = RBRGen4_getNotifierPool(conn, &actual);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("notifier" COMMAND_TERMINATOR, buffers->writeBuffer);
+    TEST_ASSERT_EQ(2, actual.len, "%" PRIi32);
+    TEST_ASSERT_STR_EQ("n_1", actual.pool[0].label);
+    TEST_ASSERT_STR_EQ("n_2", actual.pool[1].label);
+    TEST_ASSERT_STR_EQ("", actual.pool[0].reference);
+    TEST_ASSERT(isnan(actual.pool[1].value));
+    TEST_ASSERT_STR_EQ("", actual.pool[2].label);
+    TEST_ASSERT_STR_EQ("", actual.pool[2].message);
+
+    return true;
+}
+
+TEST_LOGGER4(notifierlistTooSmall)
+{
+    RBRGEN4_NOTIFIER_POOL_DECL(actual, 1);
+
+    TestIOBuffers_init(buffers, "notifier count=2 maxcount=2 list=n_1|n_2" RESPONSE_TERMINATOR, 0);
+
+    RBRGen4Error err = RBRGen4_getNotifierPool(conn, &actual);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_TRUNCATED, err, RBRGen4Error);
+    TEST_ASSERT_EQ(1, actual.len, "%" PRIi32);
+    TEST_ASSERT_STR_EQ("n_1", actual.pool[0].label);
+
+    return true;
+}
+
+/* A label too long for an entry keeps what fits, and the labels after it are
+ * still read. */
+TEST_LOGGER4(notifierlistLabelTooLong)
+{
+    RBRGEN4_NOTIFIER_POOL_DECL(actual, POOL_SIZE);
+
+    TestIOBuffers_init(buffers,
+                       "notifier count=2 maxcount=2 "
+                       "list=nn_label_longer_than_31_characters|n_2" RESPONSE_TERMINATOR,
+                       0);
+
+    RBRGen4Error err = RBRGen4_getNotifierPool(conn, &actual);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_TRUNCATED, err, RBRGen4Error);
+    TEST_ASSERT_EQ(2, actual.len, "%" PRIi32);
+    TEST_ASSERT_STR_EQ("nn_label_longer_than_31_charact", actual.pool[0].label);
+    TEST_ASSERT_STR_EQ("n_2", actual.pool[1].label);
+
+    return true;
+}
+
+TEST_LOGGER4(notifierlistEmpty)
+{
+    /* A `none` list yields an empty pool, and entries left from an earlier
+     * read are cleared. */
+    RBRGEN4_NOTIFIER_POOL_DECL(actual, POOL_SIZE);
+    snprintf(actualBuffer[0].label, sizeof(actualBuffer[0].label), "%s", "n_old");
+    snprintf(actualBuffer[0].message, sizeof(actualBuffer[0].message), "%s", "m_old");
+    actual.len = 1;
+
+    TestIOBuffers_init(buffers, "notifier count=0 maxcount=2 list=none" RESPONSE_TERMINATOR, 0);
+
+    RBRGen4Error err = RBRGen4_getNotifierPool(conn, &actual);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_EQ(0, actual.len, "%" PRIi32);
+    TEST_ASSERT_STR_EQ("", actual.pool[0].label);
+    TEST_ASSERT_STR_EQ("", actual.pool[0].message);
+
+    return true;
+}
+
+/* An error reply leaves an empty pool. */
+TEST_LOGGER4(notifierlistFailed)
+{
+    RBRGEN4_NOTIFIER_POOL_DECL(actual, POOL_SIZE);
+    snprintf(actualBuffer[0].label, sizeof(actualBuffer[0].label), "%s", "n_old");
+    actual.len = 1;
+
+    TestIOBuffers_init(buffers, "ERR-109 feature not available: 'notifier'" RESPONSE_TERMINATOR, 0);
+
+    RBRGen4Error err = RBRGen4_getNotifierPool(conn, &actual);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_HARDWARE_ERROR, err, RBRGen4Error);
+    TEST_ASSERT_EQ(0, actual.len, "%" PRIi32);
+    TEST_ASSERT_STR_EQ("", actual.pool[0].label);
+
+    return true;
+}
+
+TEST_LOGGER4(notifierCount)
+{
+    int32_t count = -1;
+
+    TestIOBuffers_init(buffers, "notifier count=2" RESPONSE_TERMINATOR, 0);
+
+    RBRGen4Error err = RBRGen4_getNotifierCount(conn, &count);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("notifier count" COMMAND_TERMINATOR, buffers->writeBuffer);
+    TEST_ASSERT_EQ(2, count, "%" PRIi32);
+
+    return true;
+}
+
+TEST_LOGGER4(notifierMaxCount)
+{
+    int32_t maxCount = -1;
+
+    TestIOBuffers_init(buffers, "notifier maxcount=2" RESPONSE_TERMINATOR, 0);
+
+    RBRGen4Error err = RBRGen4_getNotifierMaxCount(conn, &maxCount);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("notifier maxcount" COMMAND_TERMINATOR, buffers->writeBuffer);
+    TEST_ASSERT_EQ(2, maxCount, "%" PRIi32);
+
+    return true;
+}
+
+TEST_LOGGER4(notifierCreate)
+{
+    TestIOBuffers_init(buffers, "notifier create n_1" RESPONSE_TERMINATOR, 0);
+
+    RBRGen4Error err = RBRGen4_createNotifier(conn, "n_1");
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("notifier create n_1" COMMAND_TERMINATOR, buffers->writeBuffer);
+
+    return true;
+}
+
+/* A label in use, a full pool, a label too long and an enabled deployment are
+ * each refused by the instrument. */
+TEST_LOGGER4(notifierCreateRefused)
+{
+    const struct {
+        const char *label;
+        const char *response;
+        RBRGen4HardwareError expected;
+    } cases[] = {
+        {
+            .label = "n_1",
+            .response = "ERR-120 'n_1' is already in use",
+            .expected = RBRGEN4_HARDWARE_ERROR_LABEL_ALREADY_IN_USE,
+        },
+        {
+            .label = "n_3",
+            .response = "ERR-129 no more than 2 entries allowed in list",
+            .expected = RBRGEN4_HARDWARE_ERROR_NO_MORE_ENTRIES_ALLOWED_IN_LIST,
+        },
+        {
+            .label = "n_0123456789012345678901234567890",
+            .response = "ERR-122 value 'n_0123456789012345678901234567890' is too long",
+            .expected = RBRGEN4_HARDWARE_ERROR_VALUE_IS_TOO_LONG,
+        },
+        {
+            .label = "n_x",
+            .response = "ERR-105 command prohibited while logging",
+            .expected = RBRGEN4_HARDWARE_ERROR_COMMAND_PROHIBITED_WHILE_LOGGING,
+        },
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        char response[COMMAND_RESPONSE_SIZE];
+        char expected[COMMAND_RESPONSE_SIZE];
+        snprintf(response, sizeof(response), "%s" RESPONSE_TERMINATOR, cases[i].response);
+        snprintf(
+            expected, sizeof(expected), "notifier create %s" COMMAND_TERMINATOR, cases[i].label);
+        TestIOBuffers_init(buffers, response, 0);
+
+        RBRGen4Error err = RBRGen4_createNotifier(conn, cases[i].label);
+        TEST_ASSERT_ENUM_EQ(RBRGEN4_HARDWARE_ERROR, err, RBRGen4Error);
+        TEST_ASSERT_STR_EQ(expected, buffers->writeBuffer);
+        TEST_ASSERT_ENUM_EQ(
+            cases[i].expected, RBRGen4_getLastHardwareError(conn), RBRGen4HardwareError);
+    }
+
+    return true;
+}
+
+TEST_LOGGER4(notifierCreateEmptyLabel)
+{
+    TestIOBuffers_init(buffers, "", 0);
+
+    RBRGen4Error err = RBRGen4_createNotifier(conn, "");
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("", buffers->writeBuffer);
+
+    return true;
+}
+
+TEST_LOGGER4(notifierDelete)
+{
+    TestIOBuffers_init(buffers, "notifier delete n_2" RESPONSE_TERMINATOR, 0);
+
+    RBRGen4Error err = RBRGen4_deleteNotifier(conn, "n_2");
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("notifier delete n_2" COMMAND_TERMINATOR, buffers->writeBuffer);
+
+    return true;
+}
+
+TEST_LOGGER4(notifierDeleteEmptyLabel)
+{
+    TestIOBuffers_init(buffers, "", 0);
+
+    RBRGen4Error err = RBRGen4_deleteNotifier(conn, "");
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("", buffers->writeBuffer);
+
+    return true;
+}
+
+TEST_LOGGER4(notifierDeleteAll)
+{
+    TestIOBuffers_init(buffers, "notifier delete all" RESPONSE_TERMINATOR, 0);
+
+    RBRGen4Error err = RBRGen4_deleteNotifierAll(conn);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("notifier delete all" COMMAND_TERMINATOR, buffers->writeBuffer);
+
+    return true;
+}
+
+/* `all`, in any case, names every notifier, and a space would send several
+ * labels: a create or a delete of one notifier refuses both before the
+ * command. */
+TEST_LOGGER4(notifierReservedLabel)
+{
+    TEST_ASSERT(TestLabel_refusesAll(conn, buffers, RBRGen4_createNotifier));
+    TEST_ASSERT(TestLabel_refusesAll(conn, buffers, RBRGen4_deleteNotifier));
+
+    return true;
+}
+
+static RBRGen4Error getNotifierLabel(RBRGen4 *conn, const char *label)
+{
+    RBRGen4Notifier notifier = {0};
+    TEST_COPY_LABEL(notifier.label, label);
+    return RBRGen4_getNotifier(conn, &notifier);
+}
+
+static RBRGen4Error setNotifierLabel(RBRGen4 *conn, const char *label)
+{
+    RBRGen4Notifier notifier = {0};
+    TEST_COPY_LABEL(notifier.label, label);
+    return RBRGen4_setNotifier(conn, &notifier);
+}
+
+static RBRGen4Error setNotifierReference(RBRGen4 *conn, const char *reference)
+{
+    RBRGen4Notifier notifier = {
+        .label = "n_1",
+    };
+    TEST_COPY_LABEL(notifier.reference, reference);
+    return RBRGen4_setNotifier(conn, &notifier);
+}
+
+static RBRGen4Error setNotifierMessage(RBRGen4 *conn, const char *message)
+{
+    RBRGen4Notifier notifier = {
+        .label = "n_1",
+    };
+    TEST_COPY_LABEL(notifier.message, message);
+    return RBRGen4_setNotifier(conn, &notifier);
+}
+
+/* A notifier's label is checked before the command, by the getter and by the
+ * setter, and so are the reference and the message the setter sends: a space,
+ * a carriage return or a line feed in either would split the command. */
+TEST_LOGGER4(notifierRefusesNonLabels)
+{
+    TEST_ASSERT(TestLabel_refusesAll(conn, buffers, getNotifierLabel));
+    TEST_ASSERT(TestLabel_refusesAll(conn, buffers, setNotifierLabel));
+    TEST_ASSERT(TestLabel_acceptsValid(conn, buffers, getNotifierLabel, "notifier"));
+    TEST_ASSERT(TestValue_refusesNonTokens(conn, buffers, setNotifierReference));
+    TEST_ASSERT(TestValue_refusesNonTokens(conn, buffers, setNotifierMessage));
+    TEST_ASSERT(
+        TestValue_sendsTokens(conn,
+                              buffers,
+                              setNotifierReference,
+                              "notifier n_1 reference=%s operator=gte value=0 trigger=edge"));
+    TEST_ASSERT(TestValue_sendsTokens(conn,
+                                      buffers,
+                                      setNotifierMessage,
+                                      "notifier n_1 operator=gte value=0 message=%s trigger=edge"));
+
+    return true;
+}
+
+/* A new notifier: its reference, value and message are not set, and they
+ * read as such whatever an earlier read left. */
+/* An empty value, here a reference, followed by a pair after a space reads
+ * as empty: the next pair is not taken for its value. */
+TEST_LOGGER4(notifierEmptyValue)
+{
+    RBRGen4Notifier actual = {
+        .label = "n_1",
+    };
+
+    TestIOBuffers_init(buffers,
+                       "notifier n_1 reference= operator=gt value=1 message=going_down "
+                       "trigger=edge" RESPONSE_TERMINATOR,
+                       0);
+
+    RBRGen4Error err = RBRGen4_getNotifier(conn, &actual);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("", actual.reference);
+    TEST_ASSERT_ENUM_EQ(
+        RBRGEN4_NOTIFIER_OPERATOR_GT, actual.notifierOperator, RBRGen4NotifierOperator);
+    TEST_ASSERT_FLOAT_EQ(1.0f, actual.value, 0.0f);
+
+    return true;
+}
+
+TEST_LOGGER4(notifierNew)
+{
+    RBRGen4Notifier actual = {
+        .label = "n_1",
+        .reference = "dir_ref.temperature_00",
+        .value = 5.0f,
+        .message = "going_down",
+        .notifierOperator = RBRGEN4_NOTIFIER_OPERATOR_LT,
+        .trigger = RBRGEN4_NOTIFIER_TRIGGER_LEVEL,
+    };
+
+    TestIOBuffers_init(buffers,
+                       "notifier n_1 reference=null operator=gte value=na message=null "
+                       "trigger=edge" RESPONSE_TERMINATOR,
+                       0);
+
+    RBRGen4Error err = RBRGen4_getNotifier(conn, &actual);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("notifier n_1" COMMAND_TERMINATOR, buffers->writeBuffer);
+    TEST_ASSERT_STR_EQ("n_1", actual.label);
+    TEST_ASSERT_STR_EQ("", actual.reference);
+    TEST_ASSERT_ENUM_EQ(
+        RBRGEN4_NOTIFIER_OPERATOR_GTE, actual.notifierOperator, RBRGen4NotifierOperator);
+    TEST_ASSERT(isnan(actual.value));
+    TEST_ASSERT_STR_EQ("", actual.message);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_NOTIFIER_TRIGGER_EDGE, actual.trigger, RBRGen4NotifierTrigger);
+
+    return true;
+}
+
+/* A notifier watching an aggregate channel of a reference schedule, as in the
+ * sub-schedule page's direction-dependent sampling, on every sample. */
+TEST_LOGGER4(notifierAggregateReference)
+{
+    RBRGen4Notifier actual = {
+        .label = "n_1",
+    };
+
+    TestIOBuffers_init(buffers,
+                       "notifier n_1 reference=dir_ref.slope_f32(pressure_00) operator=gt "
+                       "value=1 message=going_down trigger=level" RESPONSE_TERMINATOR,
+                       0);
+
+    RBRGen4Error err = RBRGen4_getNotifier(conn, &actual);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("notifier n_1" COMMAND_TERMINATOR, buffers->writeBuffer);
+    TEST_ASSERT_STR_EQ("dir_ref.slope_f32(pressure_00)", actual.reference);
+    TEST_ASSERT_ENUM_EQ(
+        RBRGEN4_NOTIFIER_OPERATOR_GT, actual.notifierOperator, RBRGen4NotifierOperator);
+    TEST_ASSERT_FLOAT_EQ(1.0f, actual.value, 0.0f);
+    TEST_ASSERT_STR_EQ("going_down", actual.message);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_NOTIFIER_TRIGGER_LEVEL, actual.trigger, RBRGen4NotifierTrigger);
+
+    return true;
+}
+
+/* Every operator the API names reads as its own value. */
+TEST_LOGGER4(notifierOperators)
+{
+    const struct {
+        const char *name;
+        RBRGen4NotifierOperator expected;
+    } cases[] = {
+        {.name = "gte", .expected = RBRGEN4_NOTIFIER_OPERATOR_GTE},
+        {.name = "gt", .expected = RBRGEN4_NOTIFIER_OPERATOR_GT},
+        {.name = "lt", .expected = RBRGEN4_NOTIFIER_OPERATOR_LT},
+        {.name = "lte", .expected = RBRGEN4_NOTIFIER_OPERATOR_LTE},
+        {.name = "eq", .expected = RBRGEN4_NOTIFIER_OPERATOR_EQ},
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        RBRGen4Notifier actual = {
+            .label = "n_1",
+        };
+        char response[COMMAND_RESPONSE_SIZE];
+        snprintf(response,
+                 sizeof(response),
+                 "notifier n_1 reference=dir_ref.slope_f32(pressure_00) operator=%s value=1 "
+                 "message=going_down trigger=edge" RESPONSE_TERMINATOR,
+                 cases[i].name);
+        TestIOBuffers_init(buffers, response, 0);
+
+        RBRGen4Error err = RBRGen4_getNotifier(conn, &actual);
+        TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+        TEST_ASSERT_ENUM_EQ(cases[i].expected, actual.notifierOperator, RBRGen4NotifierOperator);
+        TEST_ASSERT_STR_EQ(cases[i].name, RBRGen4NotifierOperator_name(actual.notifierOperator));
+    }
+
+    return true;
+}
+
+/* A reference too long for its field keeps what fits, and the rest of the
+ * reply is still read. */
+TEST_LOGGER4(notifierReferenceTooLong)
+{
+    RBRGen4Notifier actual = {
+        .label = "n_1",
+    };
+    /* A schedule label of 32 characters, one more than a label holds. */
+    const char *reference = "s_012345678901234567890123456789.median_f32(l_01234567890123456789"
+                            "012345678)";
+
+    char response[COMMAND_RESPONSE_SIZE];
+    snprintf(response,
+             sizeof(response),
+             "notifier n_1 reference=%s operator=lte value=200 message=going_up "
+             "trigger=edge" RESPONSE_TERMINATOR,
+             reference);
+    TestIOBuffers_init(buffers, response, 0);
+
+    RBRGen4Error err = RBRGen4_getNotifier(conn, &actual);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_TRUNCATED, err, RBRGen4Error);
+    TEST_ASSERT_EQ(RBRGEN4_SCHEDULE_CHANNEL_REFERENCE_MAX + 1, (int) strlen(reference), "%d");
+    TEST_ASSERT_EQ(RBRGEN4_SCHEDULE_CHANNEL_REFERENCE_MAX, (int) strlen(actual.reference), "%d");
+    TEST_ASSERT(strncmp(reference, actual.reference, RBRGEN4_SCHEDULE_CHANNEL_REFERENCE_MAX) == 0);
+    TEST_ASSERT_ENUM_EQ(
+        RBRGEN4_NOTIFIER_OPERATOR_LTE, actual.notifierOperator, RBRGen4NotifierOperator);
+    TEST_ASSERT_FLOAT_EQ(200.0f, actual.value, 0.0f);
+    TEST_ASSERT_STR_EQ("going_up", actual.message);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_NOTIFIER_TRIGGER_EDGE, actual.trigger, RBRGen4NotifierTrigger);
+
+    return true;
+}
+
+/* A message label too long for its field keeps what fits, and the rest of
+ * the reply is still read. */
+TEST_LOGGER4(notifierMessageTooLong)
+{
+    RBRGen4Notifier actual = {
+        .label = "n_1",
+    };
+
+    TestIOBuffers_init(buffers,
+                       "notifier n_1 reference=sch_1.temperature_00 operator=gte value=-1000 "
+                       "message=m_012345678901234567890123456789 trigger=level" RESPONSE_TERMINATOR,
+                       0);
+
+    RBRGen4Error err = RBRGen4_getNotifier(conn, &actual);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_TRUNCATED, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("sch_1.temperature_00", actual.reference);
+    TEST_ASSERT_FLOAT_EQ(-1000.0f, actual.value, 0.0f);
+    TEST_ASSERT_STR_EQ("m_01234567890123456789012345678", actual.message);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_NOTIFIER_TRIGGER_LEVEL, actual.trigger, RBRGen4NotifierTrigger);
+
+    return true;
+}
+
+TEST_LOGGER4(notifierWithUnknownValues)
+{
+    RBRGen4Notifier actual = {
+        .label = "n_1",
+    };
+
+    TestIOBuffers_init(buffers,
+                       "notifier n_1 reference=null operator=ne value=na message=null "
+                       "trigger=sometimes" RESPONSE_TERMINATOR,
+                       0);
+
+    RBRGen4Error err = RBRGen4_getNotifier(conn, &actual);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_ENUM_EQ(
+        RBRGEN4_UNKNOWN_NOTIFIER_OPERATOR, actual.notifierOperator, RBRGen4NotifierOperator);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_UNKNOWN_NOTIFIER_TRIGGER, actual.trigger, RBRGen4NotifierTrigger);
+
+    return true;
+}
+
+TEST_LOGGER4(notifierFailed)
+{
+    RBRGen4Notifier actual = {
+        .label = "nosuch",
+        .reference = "dir_ref.temperature_00",
+        .value = 5.0f,
+        .message = "going_down",
+        .notifierOperator = RBRGEN4_NOTIFIER_OPERATOR_LT,
+        .trigger = RBRGEN4_NOTIFIER_TRIGGER_LEVEL,
+    };
+
+    TestIOBuffers_init(buffers, "ERR-117 'nosuch' is not a known qualifier" RESPONSE_TERMINATOR, 0);
+
+    RBRGen4Error err = RBRGen4_getNotifier(conn, &actual);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_HARDWARE_ERROR, err, RBRGen4Error);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_HARDWARE_ERROR_UNKNOWN_QUALIFIER,
+                        RBRGen4_getLastHardwareError(conn),
+                        RBRGen4HardwareError);
+    TEST_ASSERT_STR_EQ("nosuch", actual.label);
+    TEST_ASSERT_STR_EQ("", actual.reference);
+    TEST_ASSERT_ENUM_EQ(
+        RBRGEN4_UNKNOWN_NOTIFIER_OPERATOR, actual.notifierOperator, RBRGen4NotifierOperator);
+    TEST_ASSERT(isnan(actual.value));
+    TEST_ASSERT_STR_EQ("", actual.message);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_UNKNOWN_NOTIFIER_TRIGGER, actual.trigger, RBRGen4NotifierTrigger);
+
+    return true;
+}
+
+TEST_LOGGER4(notifierEmptyLabel)
+{
+    /* An empty label is refused before the command. */
+    RBRGen4Notifier notifier = {
+        .label = "",
+    };
+
+    TestIOBuffers_init(buffers, "", 0);
+
+    RBRGen4Error err = RBRGen4_getNotifier(conn, &notifier);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("", buffers->writeBuffer);
+
+    return true;
+}
+
+/**
+ * \brief Write a notifier and check the command sent, the instrument echoing
+ * it.
+ *
+ * \param [in] conn the instrument connection
+ * \param [in,out] buffers the test I/O buffers
+ * \param [in] notifier the notifier to write
+ * \param [in] command the command expected, without its terminator
+ * \return whether the command was accepted and is the one expected
+ */
+static bool test_setNotifier(RBRGen4 *conn, TestIOBuffers *buffers, const RBRGen4Notifier *notifier,
+                             const char *command)
+{
+    char response[COMMAND_RESPONSE_SIZE];
+    char expected[COMMAND_RESPONSE_SIZE];
+    rbr_prepareCommandResponse(command, expected, response);
+    TestIOBuffers_init(buffers, response, 0);
+
+    RBRGen4Error err = RBRGen4_setNotifier(conn, notifier);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ(expected, buffers->writeBuffer);
+
+    return true;
+}
+
+TEST_LOGGER4(notifierSet)
+{
+    const RBRGen4Notifier notifier = {
+        .label = "n_1",
+        .reference = "dir_ref.slope_f32(pressure_00)",
+        .value = 1.0f,
+        .message = "going_down",
+        .notifierOperator = RBRGEN4_NOTIFIER_OPERATOR_GT,
+        .trigger = RBRGEN4_NOTIFIER_TRIGGER_EDGE,
+    };
+
+    return test_setNotifier(conn,
+                            buffers,
+                            &notifier,
+                            "notifier n_1 reference=dir_ref.slope_f32(pressure_00) operator=gt "
+                            "value=1 message=going_down trigger=edge");
+}
+
+/* A reference, value or message not set is not sent, and the instrument keeps
+ * its own: it refuses `na` (ERR-115), and `null` would clear it. The operator
+ * and trigger are always sent. */
+TEST_LOGGER4(notifierSetNotSet)
+{
+    const RBRGen4Notifier notifier = {
+        .label = "n_1",
+        .reference = "",
+        .value = NAN,
+        .message = "",
+        .notifierOperator = RBRGEN4_NOTIFIER_OPERATOR_GTE,
+        .trigger = RBRGEN4_NOTIFIER_TRIGGER_EDGE,
+    };
+
+    return test_setNotifier(conn, buffers, &notifier, "notifier n_1 operator=gte trigger=edge");
+}
+
+/* Every operator and trigger is sent by its API name. */
+TEST_LOGGER4(notifierSetOperatorsAndTriggers)
+{
+    const struct {
+        RBRGen4NotifierOperator notifierOperator;
+        RBRGen4NotifierTrigger trigger;
+        const char *command;
+    } cases[] = {
+        {
+            .notifierOperator = RBRGEN4_NOTIFIER_OPERATOR_GTE,
+            .trigger = RBRGEN4_NOTIFIER_TRIGGER_LEVEL,
+            .command = "notifier n_1 operator=gte value=1 trigger=level",
+        },
+        {
+            .notifierOperator = RBRGEN4_NOTIFIER_OPERATOR_GT,
+            .trigger = RBRGEN4_NOTIFIER_TRIGGER_EDGE,
+            .command = "notifier n_1 operator=gt value=1 trigger=edge",
+        },
+        {
+            .notifierOperator = RBRGEN4_NOTIFIER_OPERATOR_LT,
+            .trigger = RBRGEN4_NOTIFIER_TRIGGER_LEVEL,
+            .command = "notifier n_1 operator=lt value=1 trigger=level",
+        },
+        {
+            .notifierOperator = RBRGEN4_NOTIFIER_OPERATOR_LTE,
+            .trigger = RBRGEN4_NOTIFIER_TRIGGER_EDGE,
+            .command = "notifier n_1 operator=lte value=1 trigger=edge",
+        },
+        {
+            .notifierOperator = RBRGEN4_NOTIFIER_OPERATOR_EQ,
+            .trigger = RBRGEN4_NOTIFIER_TRIGGER_LEVEL,
+            .command = "notifier n_1 operator=eq value=1 trigger=level",
+        },
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        const RBRGen4Notifier notifier = {
+            .label = "n_1",
+            .value = 1.0f,
+            .notifierOperator = cases[i].notifierOperator,
+            .trigger = cases[i].trigger,
+        };
+
+        if (!test_setNotifier(conn, buffers, &notifier, cases[i].command)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/* A notifier read back is written back unchanged. */
+TEST_LOGGER4(notifierSetAsRead)
+{
+    RBRGen4Notifier notifier = {
+        .label = "n_2",
+    };
+
+    TestIOBuffers_init(buffers,
+                       "notifier n_2 reference=dir_ref.slope_f32(pressure_00) operator=lt "
+                       "value=0.600000024 message=going_up trigger=edge" RESPONSE_TERMINATOR,
+                       0);
+    RBRGen4Error err = RBRGen4_getNotifier(conn, &notifier);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_FLOAT_EQ(0.6f, notifier.value, 0.0f);
+
+    return test_setNotifier(conn,
+                            buffers,
+                            &notifier,
+                            "notifier n_2 reference=dir_ref.slope_f32(pressure_00) operator=lt "
+                            "value=0.600000024 message=going_up trigger=edge");
+}
+
+/* Reals which are not binary fractions travel in the instrument's own form,
+ * `%.9g`, exponent included: the firmware reads both forms back as it was
+ * sent them. */
+TEST_LOGGER4(notifierRealForms)
+{
+    RBRGen4Notifier notifier = {
+        .label = "n_1",
+    };
+
+    TestIOBuffers_init(buffers,
+                       "notifier n_1 reference=dir_ref.slope_f32(pressure_00) operator=lte "
+                       "value=-9.99999975e-05 message=going_down trigger=level" RESPONSE_TERMINATOR,
+                       0);
+    RBRGen4Error err = RBRGen4_getNotifier(conn, &notifier);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_FLOAT_EQ(-1e-4f, notifier.value, 0.0f);
+
+    return test_setNotifier(conn,
+                            buffers,
+                            &notifier,
+                            "notifier n_1 reference=dir_ref.slope_f32(pressure_00) operator=lte "
+                            "value=-9.99999975e-05 message=going_down trigger=level");
+}
+
+/* The longest command a notifier makes fits the default command buffer: 215
+ * characters and the terminator. */
+TEST_LOGGER4(notifierSetLongest)
+{
+    RBRGen4Notifier notifier = {
+        .notifierOperator = RBRGEN4_NOTIFIER_OPERATOR_GTE,
+        .trigger = RBRGEN4_NOTIFIER_TRIGGER_LEVEL,
+        /* `%.9g` writes no float in more than 15 characters. */
+        .value = -1.17549435e-38f,
+    };
+    memset(notifier.label, 'n', RBRGEN4_LABEL_NAME_MAX);
+    memset(notifier.message, 'm', RBRGEN4_LABEL_NAME_MAX);
+    /* `<schedule>.median_f32(<channel>)`, each label as long as a label gets. */
+    snprintf(notifier.reference,
+             sizeof(notifier.reference),
+             "%.31s.median_f32(%.31s)",
+             "sssssssssssssssssssssssssssssssssssss",
+             "ccccccccccccccccccccccccccccccccccccc");
+    TEST_ASSERT_EQ(RBRGEN4_SCHEDULE_CHANNEL_REFERENCE_MAX, (int) strlen(notifier.reference), "%d");
+
+    /* The instrument's reply is not checked here: it only has to end the
+     * exchange, which it does by echoing the notifier's label. */
+    TestIOBuffers_init(buffers, "notifier nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn" RESPONSE_TERMINATOR, 0);
+    RBRGen4Error err = RBRGen4_setNotifier(conn, &notifier);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_EQ(215 + 1, (int) strlen(buffers->writeBuffer), "%d");
+    TEST_ASSERT(strstr(buffers->writeBuffer, " value=-1.17549435e-38 ") != NULL);
+    TEST_ASSERT(strstr(buffers->writeBuffer, " trigger=level" COMMAND_TERMINATOR) != NULL);
+
+    return true;
+}
+
+/* An unknown operator or trigger is refused before anything is sent. */
+TEST_LOGGER4(notifierSetUnknownValues)
+{
+    const struct {
+        RBRGen4NotifierOperator notifierOperator;
+        RBRGen4NotifierTrigger trigger;
+    } cases[] = {
+        {
+            .notifierOperator = RBRGEN4_NOTIFIER_OPERATOR_COUNT,
+            .trigger = RBRGEN4_NOTIFIER_TRIGGER_EDGE,
+        },
+        {
+            .notifierOperator = RBRGEN4_UNKNOWN_NOTIFIER_OPERATOR,
+            .trigger = RBRGEN4_NOTIFIER_TRIGGER_EDGE,
+        },
+        {
+            .notifierOperator = RBRGEN4_NOTIFIER_OPERATOR_GTE,
+            .trigger = RBRGEN4_NOTIFIER_TRIGGER_COUNT,
+        },
+        {
+            .notifierOperator = RBRGEN4_NOTIFIER_OPERATOR_GTE,
+            .trigger = RBRGEN4_UNKNOWN_NOTIFIER_TRIGGER,
+        },
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        const RBRGen4Notifier notifier = {
+            .label = "n_1",
+            .reference = "dir_ref.slope_f32(pressure_00)",
+            .value = 1.0f,
+            .message = "going_down",
+            .notifierOperator = cases[i].notifierOperator,
+            .trigger = cases[i].trigger,
+        };
+
+        TestIOBuffers_init(buffers, "", 0);
+
+        RBRGen4Error err = RBRGen4_setNotifier(conn, &notifier);
+        TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
+        TEST_ASSERT_STR_EQ("", buffers->writeBuffer);
+    }
+
+    return true;
+}
+
+TEST_LOGGER4(notifierSetEmptyLabel)
+{
+    const RBRGen4Notifier notifier = {
+        .label = "",
+    };
+
+    TestIOBuffers_init(buffers, "", 0);
+
+    RBRGen4Error err = RBRGen4_setNotifier(conn, &notifier);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("", buffers->writeBuffer);
+
+    return true;
+}
+
+/* The instrument refuses a message which does not exist. */
+TEST_LOGGER4(notifierSetUnknownMessage)
+{
+    const RBRGen4Notifier notifier = {
+        .label = "n_1",
+        .value = NAN,
+        .message = "nosuch",
+    };
+
+    TestIOBuffers_init(buffers, "ERR-117 'nosuch' is not a known qualifier" RESPONSE_TERMINATOR, 0);
+
+    RBRGen4Error err = RBRGen4_setNotifier(conn, &notifier);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_HARDWARE_ERROR, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("notifier n_1 operator=gte message=nosuch trigger=edge" COMMAND_TERMINATOR,
+                       buffers->writeBuffer);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_HARDWARE_ERROR_UNKNOWN_QUALIFIER,
+                        RBRGen4_getLastHardwareError(conn),
+                        RBRGen4HardwareError);
+
+    return true;
+}
+
+/* A notifier is read-only while a deployment is enabled. */
+TEST_LOGGER4(notifierSetWhileEnabled)
+{
+    const RBRGen4Notifier notifier = {
+        .label = "n_2",
+        .reference = "sch_1.temperature_00",
+        .value = -1000.0f,
+        .message = "going_up",
+        .notifierOperator = RBRGEN4_NOTIFIER_OPERATOR_LT,
+        .trigger = RBRGEN4_NOTIFIER_TRIGGER_LEVEL,
+    };
+
+    TestIOBuffers_init(buffers, "ERR-105 command prohibited while logging" RESPONSE_TERMINATOR, 0);
+
+    RBRGen4Error err = RBRGen4_setNotifier(conn, &notifier);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_HARDWARE_ERROR, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("notifier n_2 reference=sch_1.temperature_00 operator=lt value=-1000 "
+                       "message=going_up trigger=level" COMMAND_TERMINATOR,
+                       buffers->writeBuffer);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_HARDWARE_ERROR_COMMAND_PROHIBITED_WHILE_LOGGING,
+                        RBRGen4_getLastHardwareError(conn),
+                        RBRGen4HardwareError);
 
     return true;
 }

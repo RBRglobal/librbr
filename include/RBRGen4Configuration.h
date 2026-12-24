@@ -2229,6 +2229,363 @@ RBRGen4Error RBRGen4_deleteMessageAll(RBRGen4 *conn);
 RBRGen4Error RBRGen4_postMessage(RBRGen4 *conn, const char *label);
 
 /**
+ * \brief How a notifier compares its reference with its value.
+ *
+ * \see RBRGen4Notifier.notifierOperator
+ */
+typedef enum RBRGen4NotifierOperator {
+    /** The reference is greater than or equal to the value; a new notifier's operator. */
+    RBRGEN4_NOTIFIER_OPERATOR_GTE,
+    /** The reference is greater than the value. */
+    RBRGEN4_NOTIFIER_OPERATOR_GT,
+    /** The reference is less than the value. */
+    RBRGEN4_NOTIFIER_OPERATOR_LT,
+    /** The reference is less than or equal to the value. */
+    RBRGEN4_NOTIFIER_OPERATOR_LTE,
+    /** The reference is equal to the value. */
+    RBRGEN4_NOTIFIER_OPERATOR_EQ,
+    /** The number of specific operators. */
+    RBRGEN4_NOTIFIER_OPERATOR_COUNT,
+    /** An unknown or unrecognized operator. */
+    RBRGEN4_UNKNOWN_NOTIFIER_OPERATOR,
+} RBRGen4NotifierOperator;
+
+/**
+ * \brief Get a human-readable string name for a notifier operator.
+ *
+ * \param [in] notifierOperator the operator
+ * \return a string name for the operator
+ * \see RBRGen4Error_name() for a description of the format of names
+ */
+const char *RBRGen4NotifierOperator_name(RBRGen4NotifierOperator notifierOperator);
+
+/**
+ * \brief When a notifier publishes its message.
+ *
+ * \see RBRGen4Notifier.trigger
+ */
+typedef enum RBRGen4NotifierTrigger {
+    /**
+     * On the first released sample of the reference for which the comparison
+     * holds, and again only after a sample for which it does not: one message
+     * per crossing. A new notifier's trigger.
+     */
+    RBRGEN4_NOTIFIER_TRIGGER_EDGE,
+    /** On every released sample of the reference for which the comparison holds. */
+    RBRGEN4_NOTIFIER_TRIGGER_LEVEL,
+    /** The number of specific triggers. */
+    RBRGEN4_NOTIFIER_TRIGGER_COUNT,
+    /** An unknown or unrecognized trigger. */
+    RBRGEN4_UNKNOWN_NOTIFIER_TRIGGER,
+} RBRGen4NotifierTrigger;
+
+/**
+ * \brief Get a human-readable string name for a notifier trigger.
+ *
+ * \param [in] trigger the trigger
+ * \return a string name for the trigger
+ * \see RBRGen4Error_name() for a description of the format of names
+ */
+const char *RBRGen4NotifierTrigger_name(RBRGen4NotifierTrigger trigger);
+
+/**
+ * \brief `notifier <notifier_label>` command parameters.
+ *
+ * A notifier watches a reference channel, as a schedule releases it, and
+ * publishes a message (RBRGen4Message) when the reference compares with a
+ * value as its operator says: once per crossing, or on every such sample, as
+ * its trigger says. A sub-schedule can wait for that message
+ * (RBRGen4Subschedule.entryMsg, RBRGen4Subschedule.exitMsg). The message is
+ * created separately, with RBRGen4_createMessage().
+ *
+ * Zero is the API default of the operator (#RBRGEN4_NOTIFIER_OPERATOR_GTE)
+ * and of the trigger (#RBRGEN4_NOTIFIER_TRIGGER_EDGE), but not of `value`,
+ * which is not set (NaN, `na`) on a new notifier; 0 is sent as a value of 0.
+ * An empty `reference` or `message`, and a NaN `value`, are not sent, and the
+ * instrument keeps its own: to unset the reference or the message, delete the
+ * notifier and create it again. Start from RBRGen4_getNotifier() of the
+ * notifier to keep what the instrument holds.
+ *
+ * `verify` and `enable` check a notifier only when its reference names a
+ * schedule the configuration includes; they then refuse the configuration if
+ * that schedule does not release the reference, or if `value` or `message`
+ * is not set.
+ *
+ * \see RBRGen4NotifierPool
+ * \see RBRGen4_getNotifier()
+ * \see RBRGen4_setNotifier()
+ */
+typedef struct RBRGen4Notifier {
+    /**
+     * \brief The notifier's label.
+     *
+     * Set by the caller to select the notifier to read.
+     */
+    char label[RBRGEN4_LABEL_NAME_MAX + 1];
+
+    /**
+     * \brief `reference`: the channel the notifier watches, as a schedule
+     * releases it, such as `pres_ref.mean_f32(pressure_00)`.
+     *
+     * A numeric channel: one whose datatype is float32, float64, int32 or
+     * enum, an enum being compared as its 0-based index. Empty when not set
+     * (`null`); deleting the schedule unsets it.
+     */
+    RBRGen4ScheduleChannelReference reference;
+
+    /**
+     * \brief `value`: what the reference is compared with, in its units.
+     *
+     * NaN when not set (`na`).
+     */
+    float value;
+
+    /**
+     * \brief `message`: the label of the message published.
+     *
+     * Empty when not set (`null`); deleting the message unsets it.
+     */
+    char message[RBRGEN4_LABEL_NAME_MAX + 1];
+
+    /**
+     * \brief `operator`: how the reference is compared with the value.
+     *
+     * Named so that the header compiles as C++, where `operator` is a keyword.
+     */
+    RBRGen4NotifierOperator notifierOperator;
+
+    /**
+     * \brief `trigger`: whether the message is published once per crossing or
+     * on every sample for which the comparison holds.
+     *
+     * Since API 3.2.
+     */
+    RBRGen4NotifierTrigger trigger;
+} RBRGen4Notifier;
+
+/**
+ * \brief Populate the parameters of a notifier.
+ *
+ * \command{notifier <notifier_label>}
+ *
+ * The caller sets RBRGen4Notifier.label to select the notifier. A reference
+ * or message not set (`null`) reads as an empty string, and a value not set
+ * (`na`) as NaN. An operator or trigger the library does not know, or which
+ * the instrument does not report, is set to #RBRGEN4_UNKNOWN_NOTIFIER_OPERATOR
+ * or #RBRGEN4_UNKNOWN_NOTIFIER_TRIGGER.
+ *
+ * \param [in] conn the instrument connection
+ * \param [in,out] notifier the notifier to read, selected by its label
+ * \return #RBRGEN4_SUCCESS when the notifier is successfully read
+ * \return #RBRGEN4_COMMAND_TOO_LONG when the command does not fit the command buffer
+ * \return #RBRGEN4_TIMEOUT when a timeout occurs
+ * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
+ * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
+ * \return #RBRGEN4_HARDWARE_ERROR when the notifier does not exist, or another hardware error
+ *         occurs
+ * \return #RBRGEN4_TRUNCATED when the reference or the message is too long for its field, which
+ *         keeps what fits; the rest of the notifier is still read
+ * \return #RBRGEN4_INVALID_PARAMETER_VALUE when the label is empty, holds a character other than a
+ *         letter, a digit, `_` or `-`, or is `all` in any case: nothing is sent
+ * \see RBRGen4_getNotifierPool()
+ * \see RBRGen4_setNotifier()
+ */
+RBRGen4Error RBRGen4_getNotifier(RBRGen4 *conn, RBRGen4Notifier *notifier);
+
+/**
+ * \brief Set the parameters of a notifier.
+ *
+ * \command{notifier <notifier_label>}
+ *
+ * Sends the operator and the trigger, and the reference, value and message
+ * only when they are set: an empty `reference` or `message` and a NaN `value`
+ * are left out, and the instrument keeps its own. A notifier read back from
+ * an instrument can therefore be written to it unchanged, but a write cannot
+ * unset the reference or the message: delete the notifier and create it
+ * again.
+ *
+ * The instrument refuses a reference naming a schedule or channel that does
+ * not exist, and a message that does not exist.
+ *
+ * The longest command, 215 characters and the terminator, fits
+ * #RBRGEN4_COMMAND_BUFFER_DEFAULT.
+ *
+ * A write is not atomic when the instrument refuses a value: the parameters
+ * before the refused one in the command are applied.
+ *
+ * \param [in] conn the instrument connection
+ * \param [in] notifier the notifier to write
+ * \return #RBRGEN4_SUCCESS when the notifier is successfully written
+ * \return #RBRGEN4_COMMAND_TOO_LONG when the command does not fit the command buffer; nothing is
+ *         sent
+ * \return #RBRGEN4_TIMEOUT when a timeout occurs
+ * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
+ * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
+ * \return #RBRGEN4_HARDWARE_ERROR when the notifier, or the schedule, channel or message it
+ *         names, does not exist, a deployment is enabled, or another hardware error occurs
+ * \return #RBRGEN4_INVALID_PARAMETER_VALUE when the label is empty, holds a character other than a
+ *         letter, a digit, `_` or `-`, or is `all` in any case, the reference or the message sent
+ *         holds a space, a control character, DEL or a byte from 0x80 on, or the operator or the
+ *         trigger is unknown: nothing is sent
+ * \see RBRGen4_getNotifier()
+ */
+RBRGen4Error RBRGen4_setNotifier(RBRGen4 *conn, const RBRGen4Notifier *notifier);
+
+/**
+ * \brief `notifier` command parameters. The `list` is stored in a user
+ * provided buffer (#pool).
+ *
+ * Each entry is a whole RBRGen4Notifier: 148 bytes on a Cortex-M4 built with
+ * GCC (short enums), so size the buffer for the notifiers you expect.
+ *
+ * \see RBRGen4_getNotifierPool()
+ */
+typedef struct RBRGen4NotifierPool {
+    /** \brief The number of notifiers #pool can hold. */
+    int32_t size;
+
+    /**
+     * \brief The number of notifiers stored in #pool. Never exceeds #size.
+     *
+     * \see RBRGen4_getNotifierCount() for the number the instrument has.
+     * \see RBRGen4_getNotifierMaxCount() for the number it can hold.
+     */
+    int32_t len;
+
+    /** \brief User provided buffer of the notifiers defined. */
+    RBRGen4Notifier *pool;
+} RBRGen4NotifierPool;
+
+/**
+ * \brief Populate the pool of the instrument's notifiers.
+ *
+ * \command{notifier}
+ *
+ * Only the labels are reported, in the order the notifiers were created: each
+ * entry's label is filled, and the rest of it reads as RBRGen4_getNotifier()
+ * leaves what the instrument does not report. RBRGen4_setNotifier() refuses
+ * such an entry (#RBRGEN4_INVALID_PARAMETER_VALUE), so read the notifier's
+ * parameters with RBRGen4_getNotifier() before writing it.
+ *
+ * \param [in] conn the instrument connection
+ * \param [in,out] notifierPool the notifiers defined, labels only
+ * \return #RBRGEN4_SUCCESS when the notifiers are successfully read
+ * \return #RBRGEN4_COMMAND_TOO_LONG when the command does not fit the command buffer
+ * \return #RBRGEN4_TIMEOUT when a timeout occurs
+ * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
+ * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
+ * \return #RBRGEN4_HARDWARE_ERROR when the instrument reports a hardware error
+ * \return #RBRGEN4_TRUNCATED when \a notifierPool cannot hold every reported notifier, the first
+ *         RBRGen4NotifierPool.size being stored, or a notifier label is longer than
+ *         #RBRGEN4_LABEL_NAME_MAX, what fits being stored
+ * \return #RBRGEN4_INVALID_PARAMETER_VALUE when \a notifierPool has no storage
+ * \see RBRGen4_getNotifier()
+ */
+RBRGen4Error RBRGen4_getNotifierPool(RBRGen4 *conn, RBRGen4NotifierPool *notifierPool);
+
+/**
+ * \brief Read the number of notifiers defined on the instrument.
+ *
+ * \command{notifier count}
+ *
+ * \param [in] conn the instrument connection
+ * \param [out] count the number of notifiers defined
+ * \return #RBRGEN4_SUCCESS when the count is successfully read
+ * \return #RBRGEN4_COMMAND_TOO_LONG when the command does not fit the command buffer
+ * \return #RBRGEN4_TIMEOUT when a timeout occurs
+ * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
+ * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
+ * \return #RBRGEN4_HARDWARE_ERROR when the count cannot be read, or another hardware error occurs
+ * \see RBRGen4_getNotifierPool()
+ * \see RBRGen4_getNotifierMaxCount()
+ */
+RBRGen4Error RBRGen4_getNotifierCount(RBRGen4 *conn, int32_t *count);
+
+/**
+ * \brief Read the maximum number of notifiers the instrument can hold.
+ *
+ * \command{notifier maxcount}
+ *
+ * \param [in] conn the instrument connection
+ * \param [out] maxCount the maximum number of notifiers
+ * \return #RBRGEN4_SUCCESS when the maximum is successfully read
+ * \return #RBRGEN4_COMMAND_TOO_LONG when the command does not fit the command buffer
+ * \return #RBRGEN4_TIMEOUT when a timeout occurs
+ * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
+ * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
+ * \return #RBRGEN4_HARDWARE_ERROR when the maximum cannot be read, or another hardware error occurs
+ * \see RBRGen4_getNotifierCount()
+ */
+RBRGen4Error RBRGen4_getNotifierMaxCount(RBRGen4 *conn, int32_t *maxCount);
+
+/**
+ * \brief Create a notifier with default parameters.
+ *
+ * \command{notifier create <notifier_label>}
+ *
+ * A new notifier has no reference, value or message, its operator is
+ * #RBRGEN4_NOTIFIER_OPERATOR_GTE and its trigger
+ * #RBRGEN4_NOTIFIER_TRIGGER_EDGE; configure it with RBRGen4_setNotifier().
+ * Creating a notifier creates no message.
+ *
+ * \param [in] conn the instrument connection
+ * \param [in] label the label to give the new notifier
+ * \return #RBRGEN4_SUCCESS when the notifier is successfully created
+ * \return #RBRGEN4_COMMAND_TOO_LONG when the command does not fit the command buffer
+ * \return #RBRGEN4_TIMEOUT when a timeout occurs
+ * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
+ * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
+ * \return #RBRGEN4_HARDWARE_ERROR when the notifier cannot be created, as the label is in use or
+ *         the instrument holds as many notifiers as it can, a deployment is enabled, or another
+ *         hardware error occurs
+ * \return #RBRGEN4_INVALID_PARAMETER_VALUE when the label is NULL or empty, holds a character other
+ *         than a letter, a digit, `_` or `-`, or is `all` in any case, which the API reserves:
+ *         nothing is sent
+ * \see RBRGen4_deleteNotifier()
+ */
+RBRGen4Error RBRGen4_createNotifier(RBRGen4 *conn, const char *label);
+
+/**
+ * \brief Delete a notifier.
+ *
+ * \command{notifier delete <notifier_label>}
+ *
+ * The notifier's message, and every reference to it, are left as they were.
+ *
+ * \param [in] conn the instrument connection
+ * \param [in] label the label of the notifier to delete
+ * \return #RBRGEN4_SUCCESS when the notifier is successfully deleted
+ * \return #RBRGEN4_COMMAND_TOO_LONG when the command does not fit the command buffer
+ * \return #RBRGEN4_TIMEOUT when a timeout occurs
+ * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
+ * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
+ * \return #RBRGEN4_HARDWARE_ERROR when the notifier does not exist, a deployment is enabled, or
+ *         another hardware error occurs
+ * \return #RBRGEN4_INVALID_PARAMETER_VALUE when the label is NULL or empty, holds a character other
+ *         than a letter, a digit, `_` or `-`, or is `all` in any case, which the API reserves:
+ *         nothing is sent (use RBRGen4_deleteNotifierAll() to delete every one)
+ * \see RBRGen4_deleteNotifierAll()
+ * \see RBRGen4_createNotifier()
+ */
+RBRGen4Error RBRGen4_deleteNotifier(RBRGen4 *conn, const char *label);
+
+/**
+ * \brief Delete every notifier.
+ *
+ * \command{notifier delete all}
+ *
+ * \param [in] conn the instrument connection
+ * \return #RBRGEN4_SUCCESS when the notifiers are successfully deleted
+ * \return #RBRGEN4_COMMAND_TOO_LONG when the command does not fit the command buffer
+ * \return #RBRGEN4_TIMEOUT when a timeout occurs
+ * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
+ * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
+ * \return #RBRGEN4_HARDWARE_ERROR when a deployment is enabled, or another hardware error occurs
+ * \see RBRGen4_deleteNotifier()
+ */
+RBRGen4Error RBRGen4_deleteNotifierAll(RBRGen4 *conn);
+
+/**
  * \brief `config <config_label>` command parameters.
  *
  * \see RBRGen4ConfigPool

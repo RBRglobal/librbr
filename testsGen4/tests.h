@@ -274,6 +274,17 @@ extern "C" {
     }
 
 /**
+ * \brief Declare an empty RBRGen4NotifierPool named \a name over a
+ * buffer of \a size_ entries declared alongside it as `name##Buffer`.
+ */
+#define RBRGEN4_NOTIFIER_POOL_DECL(name, size_)         \
+    RBRGen4Notifier name##Buffer[size_];                \
+    RBRGen4NotifierPool name = (RBRGen4NotifierPool)    \
+    {                                                   \
+        .size = (size_), .len = 0, .pool = name##Buffer \
+    }
+
+/**
  * \brief Declare an empty RBRGen4ConfigPool named \a name over a
  * buffer of \a size_ entries declared alongside it as `name##Buffer`.
  */

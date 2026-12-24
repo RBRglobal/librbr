@@ -281,3 +281,35 @@ TEST_LOGGER4(localeMessage)
 
     return true;
 }
+
+TEST_LOGGER4(localeNotifier)
+{
+    RBRGen4Notifier actual = {
+        .label = "n_1",
+    };
+    const char *reply = "notifier n_1 reference=ref.pressure_00 operator=gt value=0.600000024 "
+                        "message=going_down trigger=edge" RESPONSE_TERMINATOR;
+
+    if (!Locale_enterComma()) {
+        return true;
+    }
+    TestIOBuffers_init(buffers, reply, 0);
+    RBRGen4Error getErr = RBRGen4_getNotifier(conn, &actual);
+    float valueRead = actual.value;
+    actual.value = 0.5f;
+    TestIOBuffers_init(buffers,
+                       "notifier n_1 reference=ref.pressure_00 operator=gt value=0.5 "
+                       "message=going_down trigger=edge" RESPONSE_TERMINATOR,
+                       0);
+    RBRGen4Error setErr = RBRGen4_setNotifier(conn, &actual);
+    Locale_leave();
+
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, getErr, RBRGen4Error);
+    TEST_ASSERT_FLOAT_EQ(0.600000024f, valueRead, 0.0f);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, setErr, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("notifier n_1 reference=ref.pressure_00 operator=gt value=0.5 "
+                       "message=going_down trigger=edge" COMMAND_TERMINATOR,
+                       buffers->writeBuffer);
+
+    return true;
+}

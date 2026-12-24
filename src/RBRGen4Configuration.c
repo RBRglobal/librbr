@@ -1468,3 +1468,185 @@ RBRGen4Error RBRGen4_postMessage(RBRGen4 *conn, const char *label)
     /* `message post <label>` has the form of a pool action. */
     return RBRGen4_poolAction(conn, "message", "post", label);
 }
+
+/** \brief The API's spellings of RBRGen4NotifierOperator's values. */
+static const char *const RBRGen4NotifierOperator_names[RBRGEN4_NOTIFIER_OPERATOR_COUNT] = {
+    [RBRGEN4_NOTIFIER_OPERATOR_GTE] = "gte",
+    [RBRGEN4_NOTIFIER_OPERATOR_GT] = "gt",
+    [RBRGEN4_NOTIFIER_OPERATOR_LT] = "lt",
+    [RBRGEN4_NOTIFIER_OPERATOR_LTE] = "lte",
+    [RBRGEN4_NOTIFIER_OPERATOR_EQ] = "eq",
+};
+
+const char *RBRGen4NotifierOperator_name(RBRGen4NotifierOperator notifierOperator)
+{
+    if ((unsigned int) notifierOperator >= RBRGEN4_NOTIFIER_OPERATOR_COUNT) {
+        return "unknown";
+    }
+    return RBRGen4NotifierOperator_names[notifierOperator];
+}
+
+/** \brief The API's spellings of RBRGen4NotifierTrigger's values. */
+static const char *const RBRGen4NotifierTrigger_names[RBRGEN4_NOTIFIER_TRIGGER_COUNT] = {
+    [RBRGEN4_NOTIFIER_TRIGGER_EDGE] = "edge",
+    [RBRGEN4_NOTIFIER_TRIGGER_LEVEL] = "level",
+};
+
+const char *RBRGen4NotifierTrigger_name(RBRGen4NotifierTrigger trigger)
+{
+    if ((unsigned int) trigger >= RBRGEN4_NOTIFIER_TRIGGER_COUNT) {
+        return "unknown";
+    }
+    return RBRGen4NotifierTrigger_names[trigger];
+}
+
+/**
+ * \brief Find the notifier operator a response value names.
+ *
+ * \param [in] value the response value
+ * \return the operator, or #RBRGEN4_UNKNOWN_NOTIFIER_OPERATOR
+ */
+static RBRGen4NotifierOperator RBRGen4NotifierOperator_parse(const char *value)
+{
+    return RBRGen4_parseName(value,
+                             RBRGen4NotifierOperator_names,
+                             RBRGEN4_NOTIFIER_OPERATOR_COUNT,
+                             RBRGEN4_UNKNOWN_NOTIFIER_OPERATOR);
+}
+
+/**
+ * \brief Find the notifier trigger a response value names.
+ *
+ * \param [in] value the response value
+ * \return the trigger, or #RBRGEN4_UNKNOWN_NOTIFIER_TRIGGER
+ */
+static RBRGen4NotifierTrigger RBRGen4NotifierTrigger_parse(const char *value)
+{
+    return RBRGen4_parseName(value,
+                             RBRGen4NotifierTrigger_names,
+                             RBRGEN4_NOTIFIER_TRIGGER_COUNT,
+                             RBRGEN4_UNKNOWN_NOTIFIER_TRIGGER);
+}
+
+/**
+ * \brief Set every member of a notifier but its label to what it reads as when
+ * the instrument does not report it.
+ *
+ * RBRGen4_setNotifier() refuses a notifier in this state.
+ *
+ * \param [in,out] entry the RBRGen4Notifier
+ */
+static void RBRGen4Notifier_reset(void *entry)
+{
+    RBRGen4Notifier *notifier = entry;
+
+    RBR_RESET_EXCEPT(notifier, label);
+    notifier->notifierOperator = RBRGEN4_UNKNOWN_NOTIFIER_OPERATOR;
+    notifier->trigger = RBRGEN4_UNKNOWN_NOTIFIER_TRIGGER;
+    notifier->value = NAN;
+}
+
+RBRGen4Error RBRGen4_getNotifier(RBRGen4 *conn, RBRGen4Notifier *notifier)
+{
+    if (!RBRGen4_isLabel(notifier->label)) {
+        return RBRGEN4_INVALID_PARAMETER_VALUE;
+    }
+
+    RBRGen4Notifier_reset(notifier);
+
+    RBR_TRY(RBRGen4_converse(conn, "notifier %s", notifier->label));
+
+    RBRGen4Error err = RBRGEN4_SUCCESS;
+    char *command = NULL;
+    RBRGen4ResponseParameter parameter;
+    while (true) {
+        RBRGen4_parseResponse(conn, &command, &parameter);
+
+        /* A reference or message too long for its field. */
+        RBRGen4Error copyErr = RBRGEN4_SUCCESS;
+        if (parameter.key == NULL || parameter.value == NULL) {
+            break;
+        } else if (strcmp(parameter.key, "reference") == 0) {
+            copyErr = RBRGen4_copyNullable(
+                notifier->reference, sizeof(notifier->reference), parameter.value);
+        } else if (strcmp(parameter.key, "operator") == 0) {
+            notifier->notifierOperator = RBRGen4NotifierOperator_parse(parameter.value);
+        } else if (strcmp(parameter.key, "value") == 0) {
+            notifier->value = RBRGen4_parseReal(parameter.value);
+        } else if (strcmp(parameter.key, "message") == 0) {
+            copyErr =
+                RBRGen4_copyNullable(notifier->message, sizeof(notifier->message), parameter.value);
+        } else if (strcmp(parameter.key, "trigger") == 0) {
+            notifier->trigger = RBRGen4NotifierTrigger_parse(parameter.value);
+        }
+
+        /* A truncated field is reported even when the rest of the reply fits. */
+        if (copyErr != RBRGEN4_SUCCESS) {
+            err = copyErr;
+        }
+    }
+
+    return err;
+}
+
+RBRGen4Error RBRGen4_setNotifier(RBRGen4 *conn, const RBRGen4Notifier *notifier)
+{
+    if (!RBRGen4_isLabel(notifier->label) ||
+        notifier->notifierOperator >= RBRGEN4_NOTIFIER_OPERATOR_COUNT ||
+        notifier->trigger >= RBRGEN4_NOTIFIER_TRIGGER_COUNT) {
+        return RBRGEN4_INVALID_PARAMETER_VALUE;
+    }
+
+    /* A reference, value or message is sent only when it is set, as the
+     * instrument refuses `na` and `null` would clear it. Keys go in the order
+     * the instrument reports them. */
+    RBRGen4_beginCommand(conn);
+    RBR_TRY(RBRGen4_appendCommand(conn, "notifier %s", notifier->label));
+    RBR_TRY(RBRGen4_appendSetString(conn, "reference", notifier->reference));
+    RBR_TRY(RBRGen4_appendCommand(
+        conn, " operator=%s", RBRGen4NotifierOperator_name(notifier->notifierOperator)));
+    RBR_TRY(RBRGen4_appendSetReal(conn, "value", notifier->value));
+    RBR_TRY(RBRGen4_appendSetString(conn, "message", notifier->message));
+    RBR_TRY(
+        RBRGen4_appendCommand(conn, " trigger=%s", RBRGen4NotifierTrigger_name(notifier->trigger)));
+
+    return RBRGen4_converseBuffer(conn);
+}
+
+RBR_ASSERT_LABEL_FIRST(RBRGen4Notifier);
+
+RBRGen4Error RBRGen4_getNotifierPool(RBRGen4 *conn, RBRGen4NotifierPool *notifierPool)
+{
+    return RBRGen4_getResetPool(conn,
+                                "notifier",
+                                (char *) notifierPool->pool,
+                                (int32_t) sizeof(*notifierPool->pool),
+                                notifierPool->size,
+                                &notifierPool->len,
+                                RBRGen4Notifier_reset);
+}
+
+RBRGen4Error RBRGen4_getNotifierCount(RBRGen4 *conn, int32_t *count)
+{
+    return RBRGen4_getInt(conn, "notifier", "count", count);
+}
+
+RBRGen4Error RBRGen4_getNotifierMaxCount(RBRGen4 *conn, int32_t *maxCount)
+{
+    return RBRGen4_getInt(conn, "notifier", "maxcount", maxCount);
+}
+
+RBRGen4Error RBRGen4_createNotifier(RBRGen4 *conn, const char *label)
+{
+    return RBRGen4_poolAction(conn, "notifier", "create", label);
+}
+
+RBRGen4Error RBRGen4_deleteNotifier(RBRGen4 *conn, const char *label)
+{
+    return RBRGen4_poolAction(conn, "notifier", "delete", label);
+}
+
+RBRGen4Error RBRGen4_deleteNotifierAll(RBRGen4 *conn)
+{
+    return RBRGen4_poolDeleteAll(conn, "notifier");
+}

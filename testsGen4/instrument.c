@@ -1217,6 +1217,14 @@ TEST_LOGGER4(unknownNames)
                       RBRGEN4_MESSAGE_CLASS_COUNT,
                       RBRGEN4_UNKNOWN_MESSAGE_CLASS,
                       "unknown");
+    TEST_UNKNOWN_NAME(RBRGen4NotifierOperator_name,
+                      RBRGEN4_NOTIFIER_OPERATOR_COUNT,
+                      RBRGEN4_UNKNOWN_NOTIFIER_OPERATOR,
+                      "unknown");
+    TEST_UNKNOWN_NAME(RBRGen4NotifierTrigger_name,
+                      RBRGEN4_NOTIFIER_TRIGGER_COUNT,
+                      RBRGEN4_UNKNOWN_NOTIFIER_TRIGGER,
+                      "unknown");
     TEST_UNKNOWN_NAME(RBRGen4DeploymentStatus_name,
                       RBRGEN4_DEPLOYMENT_STATUS_COUNT,
                       RBRGEN4_UNKNOWN_DEPLOYMENT_STATUS,
