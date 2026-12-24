@@ -4,6 +4,152 @@
 Changes
 =======
 
+v3.0.0
+------
+
+Unreleased
+
+The Gen4 API moves from Gen4 command API 2.1 to 3.2,
+which breaks source and binary compatibility for Gen4 applications.
+The functions of the Gen3 API are unchanged, but some bugs are fixed.
+The dynamic correction library is unchanged.
+
+Added
+~~~~~
+
+- Sub-schedules, which replace the sampling mode of a schedule:
+  ``RBRGen4Subschedule`` and its functions.
+  ``RBRGEN4_SUBSCHEDULE_COMMAND_MAX`` helps to size the command buffer for them.
+- Messages and notifiers:
+  ``RBRGen4Message``, ``RBRGen4Notifier`` and their functions,
+  ``RBRGen4_postMessage()`` among them.
+- The repeat rule of a schedule,
+  ``RBRGen4Schedule.repeat`` and ``RBRGen4Schedule.repeatCount``,
+  and the messages it publishes when it completes.
+- Aggregate channels, such as ``mean_f32(pressure_00)``,
+  in groups, polls and warmups:
+  ``RBRGen4ChannelReference`` and ``RBRGen4ChannelReferenceList``.
+- ``RBRGen4_warmup()``, ``RBRGen4_warmupChannels()`` and ``RBRGen4_warmupGroups()``.
+- Cast detection settings:
+  ``RBRGen4_getCastDetectionSettings()`` and ``RBRGen4_setCastDetectionSettings()``.
+- The busy indicator:
+  ``RBRGen4Settings.busyIndicator`` turns it on,
+  and its lines restart the wait for a reply.
+- ``RBRGen4Channel.dataType``.
+- Reserved fields in ``RBRGen4Sample``, which must be zero:
+  declare a sample zero-initialised.
+- ``RBRGEN4_NOT_SET``,
+  the value of an integer which the instrument reports as not set.
+- Wi-Fi as a link and as a stream destination,
+  the ``COMPLETED`` deployment status,
+  the ``OTHER`` internal battery type,
+  reading errors 24 to 28,
+  and hardware errors 128, 406, 407, 445 to 454 and 456 to 463.
+- ``RBRGen4_open()`` accepts the RBRcoda⁴ OpH, firmware type 206.
+- Examples for Gen4:
+  ``posix-prepare``, ``posix-disable`` and ``posix-direction``.
+- Documentation: a first tutorial and a guide for the Gen4 API,
+  a guide to move an application from Gen3 to Gen4,
+  the functions which Gen3 sensors support,
+  and what the library needs of the C library.
+
+Changed
+~~~~~~~
+
+- ``RBRGen4_getSchedule()`` and ``RBRGen4_setSchedule()``
+  also take the list of sub-schedules and the list of exit messages.
+- ``RBRGen4_getGroup()``, ``RBRGen4_setGroup()`` and ``RBRGen4_pollChannels()``
+  take an ``RBRGen4ChannelReferenceList`` instead of an ``RBRGen4LabelList``.
+- ``RBRGen4_verify()`` and ``RBRGen4_enable()`` no longer take a storage mode.
+- ``RBRGen4_setCalibration()`` takes the group of coefficients to send,
+  and no longer sends the read-only ``m`` references.
+- ``RBRGen4Calibration.dateTime`` is in milliseconds since the Unix epoch.
+- ``RBRGEN4_DEPLOYMENT_STATUS_SAMPLING`` is renamed ``RBRGEN4_DEPLOYMENT_STATUS_ACTIVE``,
+  and ``RBRGEN4_DEPLOYMENT_GATE_NONE`` is renamed ``RBRGEN4_DEPLOYMENT_GATE_OFF``.
+- ``RBRGen4DataType`` now means the datatype of a channel.
+- The values of the ``COUNT`` and ``UNKNOWN`` enumerators
+  of reading errors, library errors, deployment statuses, schedule streams,
+  link types, internal batteries and datatypes,
+  and of ``RBRGEN4_LINK_SERIAL_MODE_MAX``.
+- ``RBRGen4_setSchedule()`` leaves out a parameter which is not set or does not apply,
+  and refuses a pool entry whose parameters have not been read.
+- A list entry, label or reference which is too long for its field,
+  and a polled sample with too many readings,
+  give ``RBRGEN4_TRUNCATED`` instead of ``RBRGEN4_SUCCESS``.
+- Labels are checked before anything is sent.
+  An invalid one, or ``all``, gives ``RBRGEN4_INVALID_PARAMETER_VALUE``.
+- A polled or streamed line which holds a value that is not a number,
+  such as that of a ``bytes128`` channel,
+  is not taken for a sample.
+- A clock offset, voltage, energy, parameter or calibration value
+  which is not set reads as NaN, not as 0.
+- The Gen4 ``_name()`` functions return ``unknown``
+  for a count and for an unknown value.
+- The Gen4 examples are simpler.
+  They delete what is on the instrument only with ``--erase``,
+  and ``posix-download`` also downloads the metadata.
+  ``posix-shared-buffers`` moves from ``examples/posixCommon``, which is removed,
+  to ``examples/posixMultiGen``.
+
+Fixed
+~~~~~
+
+- Gen3: the milliseconds of a sample's time are read correctly
+  when they start with a zero.
+  Since version 2.0, ``.050`` was read as 40 ms,
+  and a time from ``.080`` to ``.099`` also added a false first reading to the sample.
+- The Gen3 API reads samples with newlib-nano.
+- ``RBRGen3_fetch()`` works with the RBRtridente, RBRquadrante,
+  turbidity and chlorophyll-a sensors.
+  It always sent ``sleepafter``, which they refuse,
+  and now sends it only when you ask the instrument to sleep.
+- ``RBRGen3_getOutputFormat()`` reports ``caltext03``, ``caltext04`` and ``caltext07``.
+  It gave ``RBRGEN3_OUTFORMAT_NONE`` for them.
+- ``RBRGen3Parser_parse()`` takes data at any address.
+  It read values where they lay,
+  which faults on some microcontrollers when the address is not aligned.
+- The Gen3 API builds without warnings when enums are short (``-fshort-enums``).
+- The Gen4 API works with C libraries whose ``printf()`` and ``scanf()``
+  have no 64-bit integers or floating point, such as newlib-nano.
+- The Gen4 API reads and writes numbers with a period in every locale.
+- A late reply to another command is no longer taken for the reply to this one,
+  nor the late data of a download for that of another offset.
+- A reply with spaces around ``=`` is read correctly.
+- ``RBRGen4_readSample()`` returns ``RBRGEN4_TIMEOUT``
+  when no sample arrives within the command timeout,
+  however many other lines do.
+- A download which stalls returns ``RBRGEN4_TIMEOUT``.
+- A download whose size was damaged on the link returns ``RBRGEN4_CHECKSUM_ERROR``.
+  It could write outside the caller's buffer.
+- The size of a download is read as a 64-bit value on every platform.
+- A sample line without a CRC is dropped when the output format has one.
+- ``RBRGen4_getPowerSource()`` recognises internal and external power.
+- ``RBRGen4Reading_isError()``, ``RBRGen4Reading_getError()`` and ``RBRGen4Reading_setError()``
+  use the encoding of the instrument,
+  so they also work on downloaded data.
+- A pool entry, and a channel which could not be read,
+  report an unknown nature or status.
+- ``RBRGen4_getLastHardwareErrorMessage()`` no longer starts with a space,
+  and ``RBRGen4HardwareError_name()`` names error 402 as the instrument does.
+- Examples: the time callback no longer overflows a 32-bit ``time_t``
+  after 25 days,
+  and the Gen4 read callback leaves the wait for a slow command to the library.
+
+Removed
+~~~~~~~
+
+- ``RBRGen4ScheduleMode``, ``RBRGen4ScheduleModeContinuous``,
+  ``RBRGen4ScheduleModeBursting``,
+  ``RBRGen4Schedule.mode``, ``RBRGen4Schedule.parameters``
+  and ``RBRGen4SchedulePool.maxRegimes``.
+- ``RBRGen4DeploymentStorageMode`` and ``RBRGEN4_DATA_TYPE_CALFLOAT64``.
+- The ``dataType`` of ``RBRGen4OutputFormat``, ``RBRGen4Instrument`` and ``RBRGen4Dataset``.
+- ``RBRGen4Deployment.simulation``.
+- ``RBRGen4_getDatasetEventsBlock()`` and ``RBRGen4_downloadDatasetEvents()``.
+  The instrument keeps events for each schedule only.
+- ``RBRGEN4_LINK_SERIAL_MODE_UART_IDLE_LOW``,
+  ``RBRGen4ModuleAddress`` and ``RBRGEN4_COMMUNICATION_ERROR``.
+
 v2.0.0
 ------
 
