@@ -316,6 +316,7 @@ RBRGen4Error RBRGen4_readSample(RBRGen4 *conn);
  *         false
  * \see RBRGen4_pollChannels()
  * \see RBRGen4_pollGroups()
+ * \see RBRGen4_warmup()
  */
 RBRGen4Error RBRGen4_poll(RBRGen4 *conn, bool requireLabel, RBRGen4Sample *sample);
 
@@ -373,6 +374,7 @@ RBRGen4Error RBRGen4_poll(RBRGen4 *conn, bool requireLabel, RBRGen4Sample *sampl
  *         false
  * \see RBRGen4_poll()
  * \see RBRGen4_pollGroups()
+ * \see RBRGen4_warmupChannels()
  */
 RBRGen4Error RBRGen4_pollChannels(RBRGen4 *conn, bool requireLabel,
                                   const RBRGen4ChannelReferenceList *channelList,
@@ -428,9 +430,111 @@ RBRGen4Error RBRGen4_pollChannels(RBRGen4 *conn, bool requireLabel,
  *         false
  * \see RBRGen4_poll()
  * \see RBRGen4_pollChannels()
+ * \see RBRGen4_warmupGroups()
  */
 RBRGen4Error RBRGen4_pollGroups(RBRGen4 *conn, bool requireLabel, const RBRGen4LabelList *groupList,
                                 RBRGen4Sample *sample);
+
+/**
+ * \brief Ready every channel for polling: power it up and let it settle,
+ * without sampling it.
+ *
+ * \command{warmup}
+ *
+ * The instrument answers once the hardware is ready, which can take as long
+ * as the longest power-up and settling time among the channels, then keeps
+ * it powered for RBRGen4Settings.pollPowerOffDelay, as after a poll. A poll
+ * sent within that delay answers without the settling delay; each poll or
+ * warmup restarts the delay. A warmup stores and streams nothing, and does
+ * not disturb an enabled deployment.
+ *
+ * The answer comes as late as a polled sample would, so it is awaited for
+ * RBRGen4.pollTimeout, not RBRGen4.commandTimeout; each busy indicator line
+ * restarts the wait. It is recognised, as every answer is, by its echo of the
+ * command up to the first key: here the path, `warmup`, which the answer to a
+ * warmup of a list may carry with or without the list. So nothing in an
+ * answer tells one warmup from another: after a warmup returns
+ * #RBRGEN4_TIMEOUT, its late answer is taken by the next warmup, whatever its
+ * list, which then returns before its own channels have settled (the polls
+ * which follow wait for them instead). See #RBRGEN4_TIMEOUT for how to
+ * resynchronise.
+ *
+ * \param [in] conn the instrument connection
+ * \return #RBRGEN4_SUCCESS when the channels are ready
+ * \return #RBRGEN4_COMMAND_TOO_LONG when the command does not fit the command buffer
+ * \return #RBRGEN4_TIMEOUT when a timeout occurs, or when no answer arrives within
+ *         RBRGen4.pollTimeout; an error the instrument reports later may be taken by the next
+ *         call (see #RBRGEN4_TIMEOUT)
+ * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
+ * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
+ * \return #RBRGEN4_HARDWARE_ERROR when the instrument reports a hardware error, such as
+ *         RBRGEN4_HARDWARE_ERROR_FEATURE_NOT_YET_IMPLEMENTED from firmware which does not
+ *         implement `warmup` yet
+ * \see RBRGen4_warmupChannels()
+ * \see RBRGen4_warmupGroups()
+ * \see RBRGen4_poll()
+ */
+RBRGen4Error RBRGen4_warmup(RBRGen4 *conn);
+
+/**
+ * \brief Ready the given channels for polling: power them up and let them
+ * settle, without sampling them.
+ *
+ * \command{warmup channellist=<channel_list>}
+ *
+ * The entries of \a channelList are sent as the `channellist` parameter
+ * value; each is a channel label, or an aggregate channel such as
+ * `mean_f32(temperature_00)`, which readies the channel it is a function of.
+ * Otherwise as RBRGen4_warmup().
+ *
+ * \param [in] conn the instrument connection
+ * \param [in] channelList the channels to ready
+ * \return #RBRGEN4_SUCCESS when the channels are ready
+ * \return #RBRGEN4_COMMAND_TOO_LONG when the list does not fit the command
+ * \return #RBRGEN4_TIMEOUT when a timeout occurs, or when no answer arrives within
+ *         RBRGen4.pollTimeout; an error the instrument reports later may be taken by the next
+ *         call (see #RBRGEN4_TIMEOUT)
+ * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
+ * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
+ * \return #RBRGEN4_HARDWARE_ERROR when an invalid channel is requested, or another hardware error
+ *         occurs, as for RBRGen4_warmup()
+ * \return #RBRGEN4_INVALID_PARAMETER_VALUE when \a channelList is `NULL`, empty, its count is out
+ *         of range, or a channel is empty or holds a space, a control character, DEL or a byte
+ *         from 0x80 on; the command is not sent
+ * \see RBRGen4_warmup()
+ * \see RBRGen4_warmupGroups()
+ * \see RBRGen4_pollChannels()
+ */
+RBRGen4Error RBRGen4_warmupChannels(RBRGen4 *conn, const RBRGen4ChannelReferenceList *channelList);
+
+/**
+ * \brief Ready the channels of the given groups for polling: power them up
+ * and let them settle, without sampling them.
+ *
+ * \command{warmup grouplist=<group_list>}
+ *
+ * The labels of \a groupList are sent as the `grouplist` parameter value.
+ * Otherwise as RBRGen4_warmup().
+ *
+ * \param [in] conn the instrument connection
+ * \param [in] groupList the groups of channels to ready
+ * \return #RBRGEN4_SUCCESS when the channels are ready
+ * \return #RBRGEN4_COMMAND_TOO_LONG when the list does not fit the command
+ * \return #RBRGEN4_TIMEOUT when a timeout occurs, or when no answer arrives within
+ *         RBRGen4.pollTimeout; an error the instrument reports later may be taken by the next
+ *         call (see #RBRGEN4_TIMEOUT)
+ * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
+ * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
+ * \return #RBRGEN4_HARDWARE_ERROR when an invalid group is requested, or another hardware error
+ *         occurs, as for RBRGen4_warmup()
+ * \return #RBRGEN4_INVALID_PARAMETER_VALUE when \a groupList is `NULL`, empty, its count is out of
+ *         range, or a group label is empty or holds a space, a control character, DEL or a byte
+ *         from 0x80 on; the command is not sent
+ * \see RBRGen4_warmup()
+ * \see RBRGen4_warmupChannels()
+ * \see RBRGen4_pollGroups()
+ */
+RBRGen4Error RBRGen4_warmupGroups(RBRGen4 *conn, const RBRGen4LabelList *groupList);
 
 #ifdef __cplusplus
 }

@@ -297,3 +297,63 @@ RBRGen4Error RBRGen4_pollGroups(RBRGen4 *conn, bool requireLabel, const RBRGen4L
                             groupList->size,
                             sample);
 }
+
+/**
+ * \brief Send a warmup command and await its echo.
+ *
+ * The implementation shared by RBRGen4_warmup(), RBRGen4_warmupChannels() and
+ * RBRGen4_warmupGroups(). The reply echoes the command's path, `warmup`, with
+ * or without the list, and is awaited as any other command's but for
+ * RBRGen4.pollTimeout: it comes once the channels have settled, as a polled
+ * sample does.
+ *
+ * \param [in] conn the instrument connection
+ * \param [in] parameter the list parameter, or `NULL` to ready every channel
+ * \param [in] entries the list's array
+ * \param [in] entrySize the size of one entry of \a entries
+ * \param [in] len the number of entries used
+ * \param [in] size the number of entries \a entries holds
+ * \return as RBRGen4_warmupChannels()
+ */
+static RBRGen4Error RBRGen4_sendWarmup(RBRGen4 *conn, const char *parameter, const char *entries,
+                                       int32_t entrySize, int32_t len, int32_t size)
+{
+    RBR_TRY(RBRGen4_beginChannelCommand(conn, "warmup", parameter, entries, entrySize, len, size));
+
+    /* The instrument may leave the list, which it cannot read back, out of
+     * the reply: only the path tells a warmup's reply. */
+    return RBRGen4_converseBufferWithin(conn, conn->pollTimeout);
+}
+
+RBRGen4Error RBRGen4_warmup(RBRGen4 *conn)
+{
+    return RBRGen4_sendWarmup(conn, NULL, NULL, 0, 0, 0);
+}
+
+RBRGen4Error RBRGen4_warmupChannels(RBRGen4 *conn, const RBRGen4ChannelReferenceList *channelList)
+{
+    if (channelList == NULL) {
+        return RBRGEN4_INVALID_PARAMETER_VALUE;
+    }
+
+    return RBRGen4_sendWarmup(conn,
+                              "channellist",
+                              (const char *) channelList->references,
+                              (int32_t) sizeof(*channelList->references),
+                              channelList->len,
+                              channelList->size);
+}
+
+RBRGen4Error RBRGen4_warmupGroups(RBRGen4 *conn, const RBRGen4LabelList *groupList)
+{
+    if (groupList == NULL) {
+        return RBRGEN4_INVALID_PARAMETER_VALUE;
+    }
+
+    return RBRGen4_sendWarmup(conn,
+                              "grouplist",
+                              (const char *) groupList->labels,
+                              (int32_t) sizeof(*groupList->labels),
+                              groupList->len,
+                              groupList->size);
+}

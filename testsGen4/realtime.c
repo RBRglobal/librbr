@@ -1857,3 +1857,374 @@ TEST_LOGGER4(readSampleWithoutCallback)
 
     return true;
 }
+
+typedef struct WarmupTest {
+    const char *channelList;
+    const char *groupList;
+    const char *expectedCommand;
+    const char *response;
+    RBRGen4Error expectedError;
+    /** \brief Asserted only when expectedError is #RBRGEN4_HARDWARE_ERROR. */
+    RBRGen4HardwareError expectedHardwareError;
+} WarmupTest;
+
+TEST_LOGGER4(warmup)
+{
+    WarmupTest tests[] = {
+        /* A bare warmup readies every channel, and is echoed. */
+        {
+            .channelList = NULL,
+            .groupList = NULL,
+            .expectedCommand = "warmup" COMMAND_TERMINATOR,
+            .response = "warmup" RESPONSE_TERMINATOR,
+            .expectedError = RBRGEN4_SUCCESS,
+        },
+        /* A warmup with a list may be answered with the list or without it.
+         * Either is its answer. */
+        {
+            .channelList = NULL,
+            .groupList = "g_ctd",
+            .expectedCommand = "warmup grouplist=g_ctd" COMMAND_TERMINATOR,
+            .response = "warmup grouplist=g_ctd" RESPONSE_TERMINATOR,
+            .expectedError = RBRGEN4_SUCCESS,
+        },
+        {
+            .channelList = NULL,
+            .groupList = "g_ctd",
+            .expectedCommand = "warmup grouplist=g_ctd" COMMAND_TERMINATOR,
+            .response = "warmup" RESPONSE_TERMINATOR,
+            .expectedError = RBRGEN4_SUCCESS,
+        },
+        {
+            .channelList = "conductivity_00|temperature_00",
+            .groupList = NULL,
+            .expectedCommand =
+                "warmup channellist=conductivity_00|temperature_00" COMMAND_TERMINATOR,
+            .response = "warmup" RESPONSE_TERMINATOR,
+            .expectedError = RBRGEN4_SUCCESS,
+        },
+        /* An aggregate channel readies the channel it is a function of. */
+        {
+            .channelList = "conductivity_00|temperature_00|mean_f32(pressure_00)",
+            .groupList = NULL,
+            .expectedCommand = "warmup channellist=conductivity_00|temperature_00|"
+                               "mean_f32(pressure_00)" COMMAND_TERMINATOR,
+            .response = "warmup channellist=conductivity_00|temperature_00|"
+                        "mean_f32(pressure_00)" RESPONSE_TERMINATOR,
+            .expectedError = RBRGEN4_SUCCESS,
+        },
+        /* An unknown channel or group label is a hardware error. */
+        {
+            .channelList = "nosuchchannel_00",
+            .groupList = NULL,
+            .expectedCommand = "warmup channellist=nosuchchannel_00" COMMAND_TERMINATOR,
+            .response = "ERR-117 'nosuchchannel_00' is not a known qualifier" RESPONSE_TERMINATOR,
+            .expectedError = RBRGEN4_HARDWARE_ERROR,
+            .expectedHardwareError = RBRGEN4_HARDWARE_ERROR_UNKNOWN_QUALIFIER,
+        },
+        {
+            .channelList = NULL,
+            .groupList = "nosuchgroup",
+            .expectedCommand = "warmup grouplist=nosuchgroup" COMMAND_TERMINATOR,
+            .response = "ERR-117 'nosuchgroup' is not a known qualifier" RESPONSE_TERMINATOR,
+            .expectedError = RBRGEN4_HARDWARE_ERROR,
+            .expectedHardwareError = RBRGEN4_HARDWARE_ERROR_UNKNOWN_QUALIFIER,
+        },
+        /* A refusal is a hardware error carrying the instrument's code. */
+        {
+            .channelList = NULL,
+            .groupList = "g_1",
+            .expectedCommand = "warmup grouplist=g_1" COMMAND_TERMINATOR,
+            .response = "ERR-104 feature not yet implemented" RESPONSE_TERMINATOR,
+            .expectedError = RBRGEN4_HARDWARE_ERROR,
+            .expectedHardwareError = RBRGEN4_HARDWARE_ERROR_FEATURE_NOT_YET_IMPLEMENTED,
+        },
+        /* An empty list is refused before the command, as for `poll`: the
+         * instrument answers `warmup channellist=` with ERR-115 and takes
+         * `grouplist=none` for a group label (ERR-117). */
+        {
+            .channelList = "",
+            .groupList = NULL,
+            .expectedCommand = "",
+            .response = "",
+            .expectedError = RBRGEN4_INVALID_PARAMETER_VALUE,
+        },
+        {
+            .channelList = NULL,
+            .groupList = "",
+            .expectedCommand = "",
+            .response = "",
+            .expectedError = RBRGEN4_INVALID_PARAMETER_VALUE,
+        },
+        {0},
+    };
+
+    RBRGen4Error err;
+    for (int i = 0; tests[i].expectedCommand != NULL; i++) {
+        TestIOBuffers_init(buffers, tests[i].response, 0);
+        RBRGEN4_LABEL_LIST_DECL(groupList, TESTS_CHANNEL_MAX);
+        RBRGEN4_CHANNEL_REFERENCE_LIST_DECL(channelList, TESTS_CHANNEL_MAX);
+        if (tests[i].channelList != NULL) {
+            PollTest_channelList(tests[i].channelList, &channelList);
+            err = RBRGen4_warmupChannels(conn, &channelList);
+        } else if (tests[i].groupList != NULL) {
+            PollTest_labelList(tests[i].groupList, &groupList);
+            err = RBRGen4_warmupGroups(conn, &groupList);
+        } else {
+            err = RBRGen4_warmup(conn);
+        }
+        TEST_ASSERT_ENUM_EQ(tests[i].expectedError, err, RBRGen4Error);
+        TEST_ASSERT_STR_EQ(tests[i].expectedCommand, buffers->writeBuffer);
+        if (tests[i].expectedError == RBRGEN4_HARDWARE_ERROR) {
+            TEST_ASSERT_ENUM_EQ(tests[i].expectedHardwareError,
+                                RBRGen4_getLastHardwareError(conn),
+                                RBRGen4HardwareError);
+        }
+    }
+
+    /* No list at all is refused before the command. */
+    TestIOBuffers_init(buffers, "", 0);
+    err = RBRGen4_warmupChannels(conn, NULL);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
+    err = RBRGen4_warmupGroups(conn, NULL);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("", buffers->writeBuffer);
+
+    /* A channel list too long to send is refused before the command. */
+    RBRGEN4_CHANNEL_REFERENCE_LIST_DECL(longList, TESTS_CHANNEL_MAX);
+    for (longList.len = 0; longList.len < longList.size; longList.len++) {
+        memset(longList.references[longList.len], 'a', RBRGEN4_LABEL_NAME_MAX);
+        longList.references[longList.len][RBRGEN4_LABEL_NAME_MAX] = '\0';
+    }
+    TestIOBuffers_init(buffers, "", 0);
+    err = RBRGen4_warmupChannels(conn, &longList);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_COMMAND_TOO_LONG, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("", buffers->writeBuffer);
+
+    return true;
+}
+
+static RBRGen4Error warmupChannelsValue(RBRGen4 *conn, const char *channel)
+{
+    RBRGen4ChannelReference referenceBuf[] = {"temperature_00", ""};
+    const RBRGen4ChannelReferenceList channelList = {
+        .size = 2,
+        .len = 2,
+        .references = referenceBuf,
+    };
+    TEST_COPY_LABEL(referenceBuf[1], channel);
+    return RBRGen4_warmupChannels(conn, &channelList);
+}
+
+static RBRGen4Error warmupGroupsValue(RBRGen4 *conn, const char *group)
+{
+    RBRGen4Label labelBuf[] = {"g_1", ""};
+    const RBRGen4LabelList groupList = {
+        .size = 2,
+        .len = 2,
+        .labels = labelBuf,
+    };
+    TEST_COPY_LABEL(labelBuf[1], group);
+    return RBRGen4_warmupGroups(conn, &groupList);
+}
+
+/* Each entry of a warmup's channel or group list is checked before the
+ * command, as a poll's is: a space, a carriage return or a line feed would
+ * split it. */
+TEST_LOGGER4(warmupRefusesNonTokens)
+{
+    TEST_ASSERT(TestValue_refusesNonTokens(conn, buffers, warmupChannelsValue));
+    TEST_ASSERT(TestValue_refusesNonTokens(conn, buffers, warmupGroupsValue));
+    TEST_ASSERT(TestValue_sendsTokens(
+        conn, buffers, warmupChannelsValue, "warmup channellist=temperature_00|%s"));
+    TEST_ASSERT(TestValue_sendsTokens(conn, buffers, warmupGroupsValue, "warmup grouplist=g_1|%s"));
+
+    return true;
+}
+
+/*
+ * A warmup's reply is recognised by its path, `warmup`, as every reply is by
+ * its echo up to its first key: the firmware may leave the list out of it, so
+ * nothing in it tells one warmup from another. A late reply to an earlier
+ * warmup, such as one which timed out, is therefore taken by the next warmup,
+ * whatever its list, which then returns before its own channels have settled
+ * (the next poll waits for them instead). A reply to another command is still
+ * skipped.
+ */
+TEST_LOGGER4(warmupMatchesItsPath)
+{
+    const struct {
+        const char *groupList;
+        const char *channelList;
+        const char *response;
+        RBRGen4Error expectedError;
+        /** \brief The line taken for the answer, when it is one. */
+        const char *taken;
+    } cases[] = {
+        /* After a warmup of `g_ctd` timed out, a warmup of `g_bad` takes the
+         * late `g_ctd` reply for its own and succeeds; the ERR-117 which
+         * refuses `g_bad` is left for the next call (see #RBRGEN4_TIMEOUT). */
+        {
+            .groupList = "g_bad",
+            .response = "warmup grouplist=g_ctd" RESPONSE_TERMINATOR
+                        "ERR-117 'g_bad' is not a known qualifier" RESPONSE_TERMINATOR,
+            .expectedError = RBRGEN4_SUCCESS,
+            .taken = "warmup grouplist=g_ctd",
+        },
+        /* Without a late reply before it, the error is this warmup's. */
+        {
+            .groupList = "g_bad",
+            .response = "ERR-117 'g_bad' is not a known qualifier" RESPONSE_TERMINATOR,
+            .expectedError = RBRGEN4_HARDWARE_ERROR,
+        },
+        /* A late reply to a warmup of `g_ctd2` is taken by a warmup of
+         * `g_ctd`. */
+        {
+            .groupList = "g_ctd",
+            .response = "warmup grouplist=g_ctd2" RESPONSE_TERMINATOR
+                        "warmup grouplist=g_ctd" RESPONSE_TERMINATOR,
+            .expectedError = RBRGEN4_SUCCESS,
+            .taken = "warmup grouplist=g_ctd2",
+        },
+        /* Case, spaces around `=` and the list itself do not matter. */
+        {
+            .groupList = "g_ctd",
+            .response = "warmup grouplist=G_CTD" RESPONSE_TERMINATOR,
+            .expectedError = RBRGEN4_SUCCESS,
+            .taken = "warmup grouplist=G_CTD",
+        },
+        {
+            .groupList = "g_ctd",
+            .response = "warmup grouplist = g_ctd" RESPONSE_TERMINATOR,
+            .expectedError = RBRGEN4_SUCCESS,
+            .taken = "warmup grouplist = g_ctd",
+        },
+        {
+            .channelList = "mean_f32(pressure_00)",
+            .response = "warmup channellist=MEAN_F32(pressure_00)" RESPONSE_TERMINATOR,
+            .expectedError = RBRGEN4_SUCCESS,
+            .taken = "warmup channellist=MEAN_F32(pressure_00)",
+        },
+        /* A list warmup answered without its list. */
+        {
+            .channelList = "temperature_00",
+            .response = "WARMUP" RESPONSE_TERMINATOR,
+            .expectedError = RBRGEN4_SUCCESS,
+            .taken = "WARMUP",
+        },
+        /* A bare warmup takes a late reply to a warmup of a list. */
+        {
+            .response = "warmup grouplist=g_ctd" RESPONSE_TERMINATOR "warmup" RESPONSE_TERMINATOR,
+            .expectedError = RBRGEN4_SUCCESS,
+            .taken = "warmup grouplist=g_ctd",
+        },
+        /* A late reply to another command is skipped: another path, a path
+         * which only starts with `warmup`'s letters, or a sample. */
+        {
+            .groupList = "g_ctd",
+            .response = "group g_ctd channellist=temperature_00" RESPONSE_TERMINATOR
+                        "warmups" RESPONSE_TERMINATOR "warmup" RESPONSE_TERMINATOR,
+            .expectedError = RBRGEN4_SUCCESS,
+            .taken = "warmup",
+        },
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        RBRGen4Error err;
+        /* Nothing an earlier case left is read. */
+        RBRGen4_resetResponseBuffer(conn);
+        TestIOBuffers_init(buffers, cases[i].response, 0);
+        if (cases[i].channelList != NULL) {
+            RBRGEN4_CHANNEL_REFERENCE_LIST_DECL(channelList, TESTS_CHANNEL_MAX);
+            PollTest_channelList(cases[i].channelList, &channelList);
+            err = RBRGen4_warmupChannels(conn, &channelList);
+        } else if (cases[i].groupList != NULL) {
+            RBRGEN4_LABEL_LIST_DECL(groupList, TESTS_CHANNEL_MAX);
+            PollTest_labelList(cases[i].groupList, &groupList);
+            err = RBRGen4_warmupGroups(conn, &groupList);
+        } else {
+            err = RBRGen4_warmup(conn);
+        }
+        TEST_ASSERT_ENUM_EQ(cases[i].expectedError, err, RBRGen4Error);
+        if (err == RBRGEN4_HARDWARE_ERROR) {
+            TEST_ASSERT_ENUM_EQ(RBRGEN4_HARDWARE_ERROR_UNKNOWN_QUALIFIER,
+                                RBRGen4_getLastHardwareError(conn),
+                                RBRGen4HardwareError);
+        }
+        /* The read buffer is served whole, so it is the line taken that
+         * shows which answer was. */
+        if (cases[i].taken != NULL) {
+            TEST_ASSERT_STR_EQ(cases[i].taken, conn->response.response);
+        }
+    }
+
+    return true;
+}
+
+/** \brief The command timeout a warmup must leave as it is. */
+static RBRGen4DateTime warmupCommandTimeout;
+
+/** \brief Whether warmupSlowResponseTime() saw another command timeout. */
+static bool warmupCommandTimeoutChanged;
+
+/** \brief As pollSlowResponseTime(), also noting whether RBRGen4.commandTimeout
+ * differs from #warmupCommandTimeout while the warmup waits for its answer. */
+static RBRGen4Error warmupSlowResponseTime(const RBRGen4 *conn, RBRGen4DateTime *time)
+{
+    if (conn->commandTimeout != warmupCommandTimeout) {
+        warmupCommandTimeoutChanged = true;
+    }
+    return pollSlowResponseTime(conn, time);
+}
+
+/* A warmup answers once the channels have settled, as a polled sample comes,
+ * so its echo is awaited for the poll timeout rather than the command
+ * timeout, which is never changed, not even while the warmup waits. */
+TEST_LOGGER4(warmupSlowResponse)
+{
+    RBRGen4TimeCallback savedTime = conn->environment.time;
+    RBRGen4DateTime savedCommandTimeout = conn->commandTimeout;
+    RBRGen4DateTime savedPollTimeout = conn->pollTimeout;
+    conn->environment.time = warmupSlowResponseTime;
+
+    /* The echo arrives after a tick of silence, longer than the command
+     * timeout but within the poll timeout. */
+    pollSlowResponseClock = 0;
+    conn->lastActivityTime = 0;
+    conn->commandTimeout = 100;
+    conn->pollTimeout = 10000;
+    warmupCommandTimeout = 100;
+    warmupCommandTimeoutChanged = false;
+    TestIOBuffers_init(buffers, "warmup" RESPONSE_TERMINATOR, 0);
+    RBRGen4Error withinPollTimeout = RBRGen4_warmup(conn);
+    bool changedWithin = warmupCommandTimeoutChanged;
+    RBRGen4DateTime commandTimeoutAfter = conn->commandTimeout;
+
+    /* The same echo past the poll timeout times out, however long the
+     * command timeout. */
+    pollSlowResponseClock = 0;
+    conn->lastActivityTime = 0;
+    conn->commandTimeout = 10000;
+    conn->pollTimeout = 100;
+    warmupCommandTimeout = 10000;
+    warmupCommandTimeoutChanged = false;
+    TestIOBuffers_init(buffers, "warmup" RESPONSE_TERMINATOR, 0);
+    RBRGen4Error pastPollTimeout = RBRGen4_warmup(conn);
+    bool changedPast = warmupCommandTimeoutChanged;
+    RBRGen4DateTime commandTimeoutAfterTimeout = conn->commandTimeout;
+
+    conn->environment.time = savedTime;
+    conn->commandTimeout = savedCommandTimeout;
+    conn->pollTimeout = savedPollTimeout;
+    conn->lastActivityTime = 0;
+
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, withinPollTimeout, RBRGen4Error);
+    TEST_ASSERT_EQ(false, changedWithin, "%d");
+    TEST_ASSERT_EQ((RBRGen4DateTime) 100, commandTimeoutAfter, "%" PRIi64);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_TIMEOUT, pastPollTimeout, RBRGen4Error);
+    TEST_ASSERT_EQ(false, changedPast, "%d");
+    TEST_ASSERT_EQ((RBRGen4DateTime) 10000, commandTimeoutAfterTimeout, "%" PRIi64);
+    TEST_ASSERT_STR_EQ("warmup" COMMAND_TERMINATOR, buffers->writeBuffer);
+
+    return true;
+}

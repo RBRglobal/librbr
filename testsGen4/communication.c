@@ -399,7 +399,8 @@ static RBRGen4Error busyPollGroups(RBRGen4 *conn)
 /*
  * A busy indicator line says the command is still running, so each one
  * restarts the wait: a command slower than the timeout succeeds, where the
- * same wait in silence times out. This holds for a command's reply, a polled
+ * same wait in silence times out. This holds for a command's reply, a
+ * warmup's included (it answers once the channels have settled), a polled
  * sample and a streamed sample.
  */
 TEST_LOGGER4(busyIndicatorRestartsWait)
@@ -410,6 +411,7 @@ TEST_LOGGER4(busyIndicatorRestartsWait)
 
     bool passed =
         test_busyIndicatorWait(conn, buffers, "link type=usb" RESPONSE_TERMINATOR, busyGetLink) &&
+        test_busyIndicatorWait(conn, buffers, "warmup" RESPONSE_TERMINATOR, RBRGen4_warmup) &&
         test_busyIndicatorWait(
             conn,
             buffers,
