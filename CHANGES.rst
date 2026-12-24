@@ -7,7 +7,7 @@ Changes
 v3.0.0
 ------
 
-Unreleased
+Released 2026-12-24
 
 The Gen4 API moves from Gen4 command API 2.1 to 3.2,
 which breaks source and binary compatibility for Gen4 applications.
