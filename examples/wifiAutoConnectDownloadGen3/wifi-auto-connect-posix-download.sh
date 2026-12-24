@@ -11,7 +11,7 @@ SCRIPT_DIR="$(dirname "$0")"
 
 service_status=3
 
-clean_up() { # Perform pre-exit housekeeping
+clean_up() { # Perform pre-exit housekeeping, then exit with the given status
   sudo ip addr flush dev $wl_name
   if [ "$service_status" -eq "0" ]
   then	
@@ -21,7 +21,7 @@ clean_up() { # Perform pre-exit housekeeping
     echo "================================"
     echo "Tip: please use \"sudo systemctl restart NetworkManager wpa_supplicant dhcpcd >/dev/null 2>&1\" command to bring network services up."
   fi
-  exit 0
+  exit "${1:-0}"
 }
 
 signal_exit() { # Handle trapped signals  
@@ -64,7 +64,7 @@ rbr_wifi=$(sudo iw dev "$wl_name" scan | grep -Po "SSID: \KRBR [[:digit:]]+") >/
 if [ -z "$rbr_wifi" ]
 then
 	echo "RBR instrument wifi not found. Please check or restart instrument wifi."
-	exit 1
+	clean_up 1
 else 
 	echo "RBR instrument wifi found: $rbr_wifi"
 fi

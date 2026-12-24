@@ -3,12 +3,15 @@
 
 # Generated artifacts.
 posix-communications
+posix-direction
+posix-disable
 posix-download
 posix-enable
 posix-enable-multiconfig
 posix-footprint
 posix-generation
 posix-poll
+posix-prepare
 posix-stream
 *.exe
 *.o

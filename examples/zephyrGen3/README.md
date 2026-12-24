@@ -93,7 +93,7 @@ $ west flash
 -- west flash: using runner native
 uart_1 connected to pseudotty: /dev/pts/1
 *** Booting Zephyr OS build v4.2.0 ***
-[00:00:00.000,000] <inf> main: using libRBR v1.2.4 (built 2025-10-07T01:27:19Z)
+[00:00:00.000,000] <inf> main: using libRBR v2.0.0 (built ...)
 ...
 [00:00:10.190,000] <err> io: read: timeout
 [00:00:10.190,000] <err> main: opening instrument: unsupported
@@ -113,7 +113,7 @@ you could run:
 $ ./build/zephyr/zephyr.exe -uart_1_attach_uart_cmd="socat /dev/ttyACM0 %s &"
 uart_1 connected to pseudotty: /dev/pts/3
 *** Booting Zephyr OS build v4.2.0 ***
-[00:00:00.000,000] <inf> main: using libRBR v1.2.4 (built 2025-10-07T01:27:19Z)
+[00:00:00.000,000] <inf> main: using libRBR v2.0.0 (built ...)
 [00:00:00.240,000] <inf> main: connected via usb
 [00:00:00.320,000] <inf> main: instrument is stopped, not logging; I'm going to start it
 2025-10-07 01:30:24.250, nan

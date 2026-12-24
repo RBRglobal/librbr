@@ -3,6 +3,7 @@
 
 # Generated artifacts.
 posix-detect
+posix-shared-buffers
 *.exe
 *.o
 *.d

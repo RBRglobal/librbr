@@ -1,22 +1,39 @@
 <!-- Copyright (c) 2026 RBR Ltd. -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# How to use the multi-generation posix examples
+# Examples using both instrument generations
 
-These examples are for an application built with both the Gen3 and Gen4
-APIs, so they require the library to have been built with both generations
-enabled (the default configuration).
+For an application which talks to both Gen3 and Gen4 instruments.
+They use the Gen3 (`RBRGen3…`) and Gen4 (`RBRGen4…`) APIs in one program,
+so the library must be built with both, as it is by default.
 
-## Build
-Assuming libRBR is already built (if not, go to the librbr directory and run
-`make lib`), go to the librbr/examples/posixMultiGen directory and run
-`make`.
+## Building
 
-The serial port is opened at 115200 baud, the instrument default; the rate is
-irrelevant over a USB connection. On Linux the instrument usually appears as
-`/dev/ttyUSB0` or `/dev/ttyACM0`.
+Run `make` in this directory.
+It builds the library first if necessary.
+`make clean` removes what it built.
 
-## Usage for each example
-File name     |  command to use it | things to know
-------------- | ------------- | -------------
-`posix-detect.c` | `./posix-detect <device>` | calls `RBRGen3_open()`, falling back to `RBRGen4_open()` if `RBRGen3_getGeneration()` reports Logger4 on `RBRGEN3_UNSUPPORTED`, then reports its identification; changes no instrument settings
+The serial port is opened at 115200 baud.
+If your instrument uses another rate,
+change it in `openSerialPort()`, in `posix-shared.c`.
+Over USB, any rate works.
+
+## The examples
+
+Neither changes anything on an instrument.
+
+| Example | Arguments | What it shows |
+| ------- | --------- | ------------- |
+| `posix-detect` | `<device>` | Finding out which generation an instrument is, and opening it with the matching API. |
+| `posix-shared-buffers` | `<gen3-device> <gen4-device>` | Talking to two instruments in turn through one pair of buffers, to save memory. |
+
+~~~{.sh}
+$ ./posix-detect /dev/ttyACM0
+$ ./posix-shared-buffers /dev/ttyACM0 /dev/ttyACM1
+~~~
+
+`posix-shared.c` has the callbacks for both APIs.
+Mind one difference if you write your own:
+when no data has arrived,
+a Gen4 read callback returns success with a size of 0, and libRBR asks again;
+a Gen3 one must wait, then return `RBRGEN3_TIMEOUT`.

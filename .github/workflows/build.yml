@@ -89,9 +89,6 @@ jobs:
           $CONTAINER_MAKE --directory=examples/posixMultiGen clean
           $CONTAINER_MAKE --directory=examples/posixMultiGen
 
-          $CONTAINER_MAKE --directory=examples/posixCommon clean
-          $CONTAINER_MAKE --directory=examples/posixCommon
-
           $CONTAINER_MAKE --directory=examples/dynamicCorrection clean
           $CONTAINER_MAKE --directory=examples/dynamicCorrection
 
@@ -218,7 +215,7 @@ jobs:
           scan-build make lib libdynamiccorrection
           make tests
 
-          for example in posixGen3 posixGen4 posixMultiGen posixCommon dynamicCorrection
+          for example in posixGen3 posixGen4 posixMultiGen dynamicCorrection
           do
               pushd examples/$example
 
