@@ -75,6 +75,11 @@ jobs:
           $CONTAINER_MAKE clean
           $CONTAINER_MAKE GEN3=0 lib libdynamiccorrection tests checknoalloc
 
+          # Short enums, as bare-metal ARM toolchains build by default: most
+          # enums are 1 byte there and 4 here.
+          $CONTAINER_MAKE clean
+          $CONTAINER_MAKE CC="cc -fshort-enums" lib libdynamiccorrection tests
+
           # Both generations (the default configuration). Built last so the
           # examples below link against the both-generation archive.
           $CONTAINER_MAKE clean
