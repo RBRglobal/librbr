@@ -442,7 +442,7 @@ const char *RBRGen3ValueSetting_name(RBRGen3ValueSetting setting)
 
 RBRGen3Error RBRGen3_getValueSetting(RBRGen3 *conn, RBRGen3ValueSetting setting, float *value)
 {
-    if (setting < 0 || setting >= RBRGEN3_SETTING_COUNT) {
+    if ((unsigned int) setting >= RBRGEN3_SETTING_COUNT) {
         return RBRGEN3_INVALID_PARAMETER_VALUE;
     }
 
@@ -451,7 +451,7 @@ RBRGen3Error RBRGen3_getValueSetting(RBRGen3 *conn, RBRGen3ValueSetting setting,
 
 RBRGen3Error RBRGen3_setValueSetting(RBRGen3 *conn, RBRGen3ValueSetting setting, float value)
 {
-    if (setting < 0 || setting >= RBRGEN3_SETTING_COUNT) {
+    if ((unsigned int) setting >= RBRGEN3_SETTING_COUNT) {
         return RBRGEN3_INVALID_PARAMETER_VALUE;
     }
 

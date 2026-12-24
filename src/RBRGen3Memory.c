@@ -43,9 +43,8 @@ const char *RBRGen3Dataset_name(RBRGen3Dataset dataset)
 
 RBRGen3Error RBRGen3_getMemoryInfo(RBRGen3 *conn, RBRGen3MemoryInfo *memoryInfo)
 {
-    if (memoryInfo->dataset < RBRGEN3_DATASET_EASYPARSE_EVENTS ||
-        memoryInfo->dataset == RBRGEN3_DATASET_UNKNOWN_DATASET1 ||
-        memoryInfo->dataset >= RBRGEN3_DATASET_COUNT) {
+    if (memoryInfo->dataset == RBRGEN3_DATASET_UNKNOWN_DATASET1 ||
+        (unsigned int) memoryInfo->dataset >= RBRGEN3_DATASET_COUNT) {
         return RBRGEN3_INVALID_PARAMETER_VALUE;
     }
 
@@ -77,11 +76,14 @@ RBRGen3Error RBRGen3_getMemoryInfo(RBRGen3 *conn, RBRGen3MemoryInfo *memoryInfo)
 
 static RBRGen3Error RBRGen3L2_parseDataResponse(RBRGen3 *conn, RBRGen3Data *data)
 {
-    sscanf(conn->response.response,
-           "data %d %d %d",
-           (int *) &data->dataset,
-           &data->size,
-           &data->offset);
+    /* Not into the fields: the enum may be smaller than an int. */
+    int dataset = data->dataset;
+    int size = data->size;
+    int offset = data->offset;
+    sscanf(conn->response.response, "data %d %d %d", &dataset, &size, &offset);
+    data->dataset = dataset;
+    data->size = size;
+    data->offset = offset;
     return RBRGEN3_SUCCESS;
 }
 
@@ -178,9 +180,8 @@ uint16_t calculateCrc(const void *data, int32_t size)
 
 RBRGen3Error RBRGen3_readData(RBRGen3 *conn, RBRGen3Data *data)
 {
-    if (data->dataset < RBRGEN3_DATASET_EASYPARSE_EVENTS ||
-        data->dataset == RBRGEN3_DATASET_UNKNOWN_DATASET1 ||
-        data->dataset >= RBRGEN3_DATASET_COUNT) {
+    if (data->dataset == RBRGEN3_DATASET_UNKNOWN_DATASET1 ||
+        (unsigned int) data->dataset >= RBRGEN3_DATASET_COUNT) {
         return RBRGEN3_INVALID_PARAMETER_VALUE;
     }
 
@@ -404,7 +405,7 @@ RBRGen3Error RBRGen3_getNewMemoryFormat(RBRGen3 *conn, RBRGen3MemoryFormat *memo
 
 RBRGen3Error RBRGen3_setNewMemoryFormat(RBRGen3 *conn, RBRGen3MemoryFormat memoryFormat)
 {
-    if (memoryFormat < RBRGEN3_MEMFORMAT_NONE || memoryFormat > RBRGEN3_MEMFORMAT_MAX) {
+    if ((unsigned int) memoryFormat > RBRGEN3_MEMFORMAT_MAX) {
         return RBRGEN3_INVALID_PARAMETER_VALUE;
     }
 
@@ -584,8 +585,7 @@ RBRGen3Error RBRGen3_setPostprocessing(RBRGen3 *conn, const RBRGen3Postprocessin
 
     if (postprocessing->channels.len < 0 ||
         postprocessing->channels.len > RBRGEN3_POSTPROCESSING_CHANNEL_MAX ||
-        postprocessing->binFilter < RBRGEN3_POSTPROCESSING_BINFILTER_NONE ||
-        postprocessing->binFilter >= RBRGEN3_POSTPROCESSING_BINFILTER_COUNT ||
+        (unsigned int) postprocessing->binFilter >= RBRGEN3_POSTPROCESSING_BINFILTER_COUNT ||
         postprocessing->binSize < 0 || postprocessing->tstampMin < RBRGEN3_DATETIME_MIN ||
         postprocessing->tstampMin > RBRGEN3_DATETIME_MAX ||
         postprocessing->tstampMax < RBRGEN3_DATETIME_MIN ||
@@ -599,8 +599,8 @@ RBRGen3Error RBRGen3_setPostprocessing(RBRGen3 *conn, const RBRGen3Postprocessin
     const RBRGen3PostprocessingChannelsList *channelsList = &postprocessing->channels;
 
     for (int channel = 0; channel < channelsList->len; ++channel) {
-        if (channelsList->channels[channel].function < RBRGEN3_POSTPROCESSING_AGGREGATE_MEAN ||
-            channelsList->channels[channel].function >= RBRGEN3_POSTPROCESSING_AGGREGATE_COUNT) {
+        if ((unsigned int) channelsList->channels[channel].function >=
+            RBRGEN3_POSTPROCESSING_AGGREGATE_COUNT) {
             return RBRGEN3_INVALID_PARAMETER_VALUE;
         }
     }
@@ -719,8 +719,7 @@ RBRGen3Error RBRGen3_setPostprocessing(RBRGen3 *conn, const RBRGen3Postprocessin
 RBRGen3Error RBRGen3_setPostprocessingCommand(RBRGen3 *conn, RBRGen3PostprocessingCommand command,
                                               RBRGen3PostprocessingStatus *status)
 {
-    if (command < RBRGEN3_POSTPROCESSING_COMMAND_START ||
-        command >= RBRGEN3_POSTPROCESSING_COMMAND_COUNT) {
+    if ((unsigned int) command >= RBRGEN3_POSTPROCESSING_COMMAND_COUNT) {
         return RBRGEN3_INVALID_PARAMETER_VALUE;
     }
 

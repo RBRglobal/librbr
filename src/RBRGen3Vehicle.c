@@ -89,9 +89,9 @@ RBRGen3Error RBRGen3_getRegimes(RBRGen3 *conn, RBRGen3Regimes *regimes)
 
 RBRGen3Error RBRGen3_setRegimes(RBRGen3 *conn, const RBRGen3Regimes *regimes)
 {
-    if (regimes->direction < 0 || regimes->direction >= RBRGEN3_DIRECTION_COUNT ||
-        regimes->count < 1 || regimes->count > RBRGEN3_REGIME_MAX || regimes->reference < 0 ||
-        regimes->reference >= RBRGEN3_REFERENCE_COUNT) {
+    if ((unsigned int) regimes->direction >= RBRGEN3_DIRECTION_COUNT || regimes->count < 1 ||
+        regimes->count > RBRGEN3_REGIME_MAX ||
+        (unsigned int) regimes->reference >= RBRGEN3_REFERENCE_COUNT) {
         return RBRGEN3_INVALID_PARAMETER_VALUE;
     }
 
@@ -196,7 +196,7 @@ RBRGen3Error RBRGen3_getDirectionDependentSampling(RBRGen3 *conn,
 RBRGen3Error RBRGen3_setDirectionDependentSampling(RBRGen3 *conn,
                                                    RBRGen3DirectionDependentSampling *ddsampling)
 {
-    if (ddsampling->direction < 0 || ddsampling->direction >= RBRGEN3_DIRECTION_COUNT ||
+    if ((unsigned int) ddsampling->direction >= RBRGEN3_DIRECTION_COUNT ||
         ddsampling->fastPeriod >= ddsampling->slowPeriod || ddsampling->fastPeriod <= 0 ||
         ddsampling->fastPeriod > RBRGEN3_SAMPLING_PERIOD_MAX ||
         (ddsampling->fastPeriod >= 1000 && ddsampling->fastPeriod % 1000 != 0) ||

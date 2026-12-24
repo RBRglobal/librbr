@@ -204,8 +204,8 @@ RBRGen3Error RBRGen3_getSerial(RBRGen3 *conn, RBRGen3Serial *serial)
 
 RBRGen3Error RBRGen3_setSerial(RBRGen3 *conn, const RBRGen3Serial *serial)
 {
-    if (serial->baudRate < 0 || serial->baudRate > RBRGEN3_SERIAL_BAUD_MAX || serial->mode < 0 ||
-        serial->mode > RBRGEN3_SERIAL_MODE_MAX) {
+    if ((unsigned int) serial->baudRate > RBRGEN3_SERIAL_BAUD_MAX ||
+        (unsigned int) serial->mode > RBRGEN3_SERIAL_MODE_MAX) {
         return RBRGEN3_INVALID_PARAMETER_VALUE;
     }
 

@@ -465,8 +465,8 @@ static RBRGen3Error RBRGen3Sample_parse(RBRGen3Sample *sample, char *response)
     sample->size = size;
 
     char *values;
-    int32_t _serialNum;
-    int32_t _prefixLen;
+    int _serialNum;
+    int _prefixLen;
 
     /* if it starts with "RBR xxSNxx, ", skip it. it's outputFormat caltext07.*/
     if (sscanf(response, "RBR %d,%n", &_serialNum, &_prefixLen) == 1) {
@@ -1112,7 +1112,7 @@ RBRGen3Error RBRGen3DateTime_parseSampleTime(const char *s, RBRGen3DateTime *tim
         *end = NULL;
     }
 
-    int32_t timestampLength;
+    int timestampLength;
     struct tm split = {0};
     int milliseconds;
 
@@ -1157,7 +1157,7 @@ RBRGen3Error RBRGen3DateTime_parseScheduleTime(const char *s, RBRGen3DateTime *t
         *end = NULL;
     }
 
-    int32_t timestampLength;
+    int timestampLength;
     struct tm split = {0};
     if (sscanf(s,
                RBRGen3DateTime_scheduleScanFormat,
