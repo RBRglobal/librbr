@@ -146,6 +146,39 @@ TEST_LOGGER3(fetchCommandExactlyFull)
     return true;
 }
 
+/* The milliseconds of a time are decimal, whatever they start with, and none
+ * of them is left for the readings. */
+TEST_LOGGER3(fetchMilliseconds)
+{
+    const struct {
+        const char *response;
+        RBRGen3DateTime expected;
+    } cases[] = {
+        {"2000-01-01 00:00:00.000, 1.5, 2.5" RESPONSE_TERMINATOR, 946684800000LL},
+        {"2000-01-01 00:00:00.007, 1.5, 2.5" RESPONSE_TERMINATOR, 946684800007LL},
+        {"2000-01-01 00:00:00.050, 1.5, 2.5" RESPONSE_TERMINATOR, 946684800050LL},
+        {"2000-01-01 00:00:00.080, 1.5, 2.5" RESPONSE_TERMINATOR, 946684800080LL},
+        {"2000-01-01 00:00:00.099, 1.5, 2.5" RESPONSE_TERMINATOR, 946684800099LL},
+        {"2000-01-01 00:00:00.999, 1.5, 2.5" RESPONSE_TERMINATOR, 946684800999LL},
+        /* A bare count of milliseconds. */
+        {"0100, 1.5, 2.5" RESPONSE_TERMINATOR, 100LL},
+        {"4102444799000, 1.5, 2.5" RESPONSE_TERMINATOR, 4102444799000LL},
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        RBRGEN3_SAMPLE_DECL(sample, TESTS_CHANNEL_MAX);
+        TestIOBuffers_init(buffers, cases[i].response, 0);
+        RBRGen3Error err = RBRGen3_fetch(conn, NULL, false, &sample);
+        TEST_ASSERT_ENUM_EQ(RBRGEN3_SUCCESS, err, RBRGen3Error);
+        TEST_ASSERT_EQ(cases[i].expected, sample.timestamp, "%" PRIi64);
+        TEST_ASSERT_EQ(2, sample.channelCount, "%" PRIi32);
+        TEST_ASSERT_EQ(1.5, sample.readings[0], "%lf");
+        TEST_ASSERT_EQ(2.5, sample.readings[1], "%lf");
+    }
+
+    return true;
+}
+
 /* A label which cannot fit even an empty buffer is refused before any part
  * of the command has been written. */
 TEST_LOGGER3(fetchLabelTooLongForBuffer)
