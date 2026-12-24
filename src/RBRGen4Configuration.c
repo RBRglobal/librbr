@@ -418,6 +418,48 @@ RBRGen4Error RBRGen4_setSettings(RBRGen4 *conn, const RBRGen4Settings *settings)
     return RBRGen4_converseBuffer(conn);
 }
 
+RBRGen4Error RBRGen4_getCastDetectionSettings(RBRGen4 *conn, RBRGen4CastDetectionSettings *settings)
+{
+    memset(settings, 0, sizeof(*settings));
+    settings->presThreshold = NAN;
+    settings->condThreshold = NAN;
+    settings->refPeriod = RBRGEN4_NOT_SET;
+
+    RBR_TRY(RBRGen4_converse(conn, "settings castdetection"));
+
+    RBRGen4Error err = RBRGEN4_SUCCESS;
+    char *command = NULL;
+    RBRGen4ResponseParameter parameter;
+    while (true) {
+        RBRGen4_parseResponse(conn, &command, &parameter);
+
+        /* A reference too long for its field. */
+        RBRGen4Error copyErr = RBRGEN4_SUCCESS;
+        if (parameter.key == NULL || parameter.value == NULL) {
+            break;
+        } else if (strcmp(parameter.key, "presreference") == 0) {
+            copyErr = RBRGen4_copyNullable(
+                settings->presReference, sizeof(settings->presReference), parameter.value);
+        } else if (strcmp(parameter.key, "presthreshold") == 0) {
+            settings->presThreshold = RBRGen4_parseReal(parameter.value);
+        } else if (strcmp(parameter.key, "condreference") == 0) {
+            copyErr = RBRGen4_copyNullable(
+                settings->condReference, sizeof(settings->condReference), parameter.value);
+        } else if (strcmp(parameter.key, "condthreshold") == 0) {
+            settings->condThreshold = RBRGen4_parseReal(parameter.value);
+        } else if (strcmp(parameter.key, "refperiod") == 0) {
+            settings->refPeriod = (RBRGen4Period) RBRGen4_parseInteger(parameter.value);
+        }
+
+        /* A truncated field is reported even when the rest of the reply fits. */
+        if (copyErr != RBRGEN4_SUCCESS) {
+            err = copyErr;
+        }
+    }
+
+    return err;
+}
+
 /**
  * \brief Append ` <key>=<value>` to the command when the real is set (not
  * NaN).
@@ -436,6 +478,32 @@ static RBRGen4Error RBRGen4_appendSetReal(RBRGen4 *conn, const char *key, float 
     }
 
     return RBRGen4_appendReal(conn, key, value);
+}
+
+RBRGen4Error RBRGen4_setCastDetectionSettings(RBRGen4 *conn,
+                                              const RBRGen4CastDetectionSettings *settings)
+{
+    /* Nothing else clears a reference, so an empty one is sent, as `null`. */
+    const char *presReference =
+        settings->presReference[0] == '\0' ? RBRGEN4_NOT_SET_LABEL : settings->presReference;
+    const char *condReference =
+        settings->condReference[0] == '\0' ? RBRGEN4_NOT_SET_LABEL : settings->condReference;
+    if (!RBRGen4_isToken(presReference) || !RBRGen4_isToken(condReference)) {
+        return RBRGEN4_INVALID_PARAMETER_VALUE;
+    }
+
+    /* The instrument bounds the thresholds and the period. Keys go in the
+     * order it reports them. */
+    RBRGen4_beginCommand(conn);
+    RBR_TRY(RBRGen4_appendCommand(conn, "settings castdetection presreference=%s", presReference));
+    RBR_TRY(RBRGen4_appendSetReal(conn, "presthreshold", settings->presThreshold));
+    RBR_TRY(RBRGen4_appendCommand(conn, " condreference=%s", condReference));
+    RBR_TRY(RBRGen4_appendSetReal(conn, "condthreshold", settings->condThreshold));
+    if (settings->refPeriod != RBRGEN4_NOT_SET) {
+        RBR_TRY(RBRGen4_appendInteger(conn, "refperiod", settings->refPeriod));
+    }
+
+    return RBRGen4_converseBuffer(conn);
 }
 
 RBRGen4Error RBRGen4_getParameters(RBRGen4 *conn, RBRGen4Parameters *parameters)

@@ -591,6 +591,114 @@ RBRGen4Error RBRGen4_getSettings(RBRGen4 *conn, RBRGen4Settings *settings);
 RBRGen4Error RBRGen4_setSettings(RBRGen4 *conn, const RBRGen4Settings *settings);
 
 /**
+ * \brief Instrument `settings castdetection` command parameters: how casts are
+ * detected for the schedules with RBRGen4Schedule.castDetection on.
+ *
+ * An empty reference is a value, not a parameter left out:
+ * RBRGen4_setCastDetectionSettings() clears the instrument's. Start from
+ * RBRGen4_getCastDetectionSettings() rather than from a zeroed structure.
+ *
+ * \see RBRGen4_getCastDetectionSettings()
+ * \see RBRGen4_setCastDetectionSettings()
+ */
+typedef struct RBRGen4CastDetectionSettings {
+    /**
+     * \brief `presreference`: the label of the channel used as the pressure
+     * reference, an absolute or a sea pressure channel.
+     *
+     * Empty when there is none (`null`), the default. One must be set before
+     * a schedule with RBRGen4Schedule.castDetection on is deployed.
+     */
+    RBRGen4Label presReference;
+
+    /**
+     * \brief `condreference`: the label of the channel used as the
+     * conductivity reference.
+     *
+     * Optional: with one, a conductivity below #condThreshold also ends a
+     * cast. Empty when there is none (`null`), the default.
+     */
+    RBRGen4Label condReference;
+
+    /**
+     * \brief `presthreshold`: the change in pressure which begins or ends a
+     * cast, in the pressure reference's units.
+     *
+     * From 0.1 to 10; the default is 3. NaN when it is not reported.
+     */
+    float presThreshold;
+
+    /**
+     * \brief `condthreshold`: the conductivity above which the instrument is
+     * taken to be in the water, in the conductivity reference's units.
+     *
+     * From 0.01 to 1; the default is 0.05. NaN when it is not reported.
+     */
+    float condThreshold;
+
+    /**
+     * \brief `refperiod`: the time in milliseconds between samples of the
+     * references.
+     *
+     * The default is 1000. #RBRGEN4_NOT_SET when it is not reported.
+     */
+    RBRGen4Period refPeriod;
+} RBRGen4CastDetectionSettings;
+
+/**
+ * \brief Get how the instrument detects casts.
+ *
+ * \command{settings castdetection}
+ *
+ * \param [in] conn the instrument connection
+ * \param [out] settings the cast detection settings
+ * \return #RBRGEN4_SUCCESS when the settings are successfully read
+ * \return #RBRGEN4_COMMAND_TOO_LONG when the command does not fit the command buffer
+ * \return #RBRGEN4_TIMEOUT when a timeout occurs
+ * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
+ * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
+ * \return #RBRGEN4_HARDWARE_ERROR when the instrument reports a hardware error
+ * \return #RBRGEN4_TRUNCATED when a reference is longer than #RBRGEN4_LABEL_NAME_MAX, what fits
+ *         being stored; the rest of the settings are still read
+ * \see RBRGen4_setCastDetectionSettings()
+ */
+RBRGen4Error RBRGen4_getCastDetectionSettings(RBRGen4 *conn,
+                                              RBRGen4CastDetectionSettings *settings);
+
+/**
+ * \brief Set how the instrument detects casts.
+ *
+ * \command{settings castdetection}
+ *
+ * Both references are always sent, an empty one as `null`, which clears it: it
+ * is the only way to clear one, and unlike the empty references of
+ * RBRGen4_setSubschedule() and RBRGen4_setNotifier(), which are left out. A
+ * threshold which is NaN and a period of #RBRGEN4_NOT_SET are left out. So
+ * settings read back from an instrument can be written to it unchanged, but
+ * those of a failed read, or a zeroed structure, clear both references.
+ *
+ * A write is not atomic when the instrument refuses a value: the parameters
+ * before the refused one in the command are applied. The library does not
+ * check the ranges of the thresholds and the period.
+ *
+ * \param [in] conn the instrument connection
+ * \param [in] settings the cast detection settings
+ * \return #RBRGEN4_SUCCESS when the settings are successfully written
+ * \return #RBRGEN4_COMMAND_TOO_LONG when the command does not fit the command buffer
+ * \return #RBRGEN4_TIMEOUT when a timeout occurs
+ * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
+ * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
+ * \return #RBRGEN4_HARDWARE_ERROR when a deployment is enabled, the instrument refuses a value, or
+ *         another hardware error occurs
+ * \return #RBRGEN4_INVALID_PARAMETER_VALUE when a reference holds a space, a control character, DEL
+ *         or a byte from 0x80 on: nothing is sent
+ * \see RBRGen4_getCastDetectionSettings()
+ * \see RBRGen4Schedule.castDetection
+ */
+RBRGen4Error RBRGen4_setCastDetectionSettings(RBRGen4 *conn,
+                                              const RBRGen4CastDetectionSettings *settings);
+
+/**
  * \brief `parameters` command parameters.
  *
  * \see RBRGen4_getParameters()

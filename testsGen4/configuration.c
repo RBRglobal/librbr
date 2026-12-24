@@ -775,6 +775,183 @@ TEST_LOGGER4(settingsBusyIndicatorNotKnown)
     return true;
 }
 
+static bool test_castDetectionSettings(const RBRGen4CastDetectionSettings *expected,
+                                       const RBRGen4CastDetectionSettings *actual)
+{
+    TEST_ASSERT_STR_EQ(expected->presReference, actual->presReference);
+    TEST_ASSERT_STR_EQ(expected->condReference, actual->condReference);
+    TEST_ASSERT_EQ(isnan(expected->presThreshold) != 0, isnan(actual->presThreshold) != 0, "%d");
+    if (!isnan(expected->presThreshold)) {
+        TEST_ASSERT_FLOAT_EQ(expected->presThreshold, actual->presThreshold, 0.0f);
+    }
+    TEST_ASSERT_EQ(isnan(expected->condThreshold) != 0, isnan(actual->condThreshold) != 0, "%d");
+    if (!isnan(expected->condThreshold)) {
+        TEST_ASSERT_FLOAT_EQ(expected->condThreshold, actual->condThreshold, 0.0f);
+    }
+    TEST_ASSERT_EQ(expected->refPeriod, actual->refPeriod, "%" PRIi32);
+
+    return true;
+}
+
+typedef struct CastDetectionSettingsTest {
+    const char *response;
+    RBRGen4CastDetectionSettings expected;
+    /** \brief What writing the settings back sends. */
+    const char *command;
+} CastDetectionSettingsTest;
+
+/* Settings read back are written back unchanged: a reference which is cleared
+ * as `null`, and a parameter which is not reported, or not set, not at all. */
+TEST_LOGGER4(castDetectionSettings)
+{
+    const CastDetectionSettingsTest tests[] = {
+        {
+            .response = "settings castdetection presreference=pressure_00 presthreshold=3.0 "
+                        "condreference=conductivity_00 condthreshold=0.05 "
+                        "refperiod=1000" RESPONSE_TERMINATOR,
+            .expected =
+                {
+                    .presReference = "pressure_00",
+                    .condReference = "conductivity_00",
+                    .presThreshold = 3.0f,
+                    .condThreshold = 0.05f,
+                    .refPeriod = 1000,
+                },
+            .command = "settings castdetection presreference=pressure_00 presthreshold=3 "
+                       "condreference=conductivity_00 condthreshold=0.0500000007 "
+                       "refperiod=1000" COMMAND_TERMINATOR,
+        },
+        /* The defaults. */
+        {
+            .response = "settings castdetection presreference=null presthreshold=3.0 "
+                        "condreference=null condthreshold=0.05 "
+                        "refperiod=1000" RESPONSE_TERMINATOR,
+            .expected =
+                {
+                    .presThreshold = 3.0f,
+                    .condThreshold = 0.05f,
+                    .refPeriod = 1000,
+                },
+            .command = "settings castdetection presreference=null presthreshold=3 "
+                       "condreference=null condthreshold=0.0500000007 "
+                       "refperiod=1000" COMMAND_TERMINATOR,
+        },
+        {
+            .response = "settings castdetection presreference=pressure_00" RESPONSE_TERMINATOR,
+            .expected =
+                {
+                    .presReference = "pressure_00",
+                    .presThreshold = NAN,
+                    .condThreshold = NAN,
+                    .refPeriod = RBRGEN4_NOT_SET,
+                },
+            .command = "settings castdetection presreference=pressure_00 "
+                       "condreference=null" COMMAND_TERMINATOR,
+        },
+        {
+            .response = "settings castdetection presreference=pressure_00 presthreshold=na "
+                        "condthreshold=na refperiod=na" RESPONSE_TERMINATOR,
+            .expected =
+                {
+                    .presReference = "pressure_00",
+                    .presThreshold = NAN,
+                    .condThreshold = NAN,
+                    .refPeriod = RBRGEN4_NOT_SET,
+                },
+            .command = "settings castdetection presreference=pressure_00 "
+                       "condreference=null" COMMAND_TERMINATOR,
+        },
+    };
+
+    for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); ++i) {
+        RBRGen4CastDetectionSettings actual;
+        memset(&actual, 0x5A, sizeof(actual));
+
+        TestIOBuffers_init(buffers, tests[i].response, 0);
+        RBRGen4Error err = RBRGen4_getCastDetectionSettings(conn, &actual);
+        TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+        TEST_ASSERT_STR_EQ("settings castdetection" COMMAND_TERMINATOR, buffers->writeBuffer);
+        if (!test_castDetectionSettings(&tests[i].expected, &actual)) {
+            return false;
+        }
+
+        TestIOBuffers_init(buffers, tests[i].response, 0);
+        err = RBRGen4_setCastDetectionSettings(conn, &actual);
+        TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+        TEST_ASSERT_STR_EQ(tests[i].command, buffers->writeBuffer);
+    }
+
+    return true;
+}
+
+/* A reference too long for a label is reported, and the rest is still read. */
+TEST_LOGGER4(castDetectionSettingsTruncated)
+{
+    const RBRGen4CastDetectionSettings expected = {
+        .presReference = "abcdefghijklmnopqrstuvwxyz01234",
+        .condReference = "conductivity_00",
+        .presThreshold = 0.5f,
+        .condThreshold = 0.25f,
+        .refPeriod = 500,
+    };
+    RBRGen4CastDetectionSettings actual;
+
+    TestIOBuffers_init(buffers,
+                       "settings castdetection presreference=abcdefghijklmnopqrstuvwxyz012345 "
+                       "presthreshold=0.5 condreference=conductivity_00 condthreshold=0.25 "
+                       "refperiod=500" RESPONSE_TERMINATOR,
+                       0);
+    RBRGen4Error err = RBRGen4_getCastDetectionSettings(conn, &actual);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_TRUNCATED, err, RBRGen4Error);
+
+    return test_castDetectionSettings(&expected, &actual);
+}
+
+/* A late reply to `settings`, whose path is shorter, is skipped, and the
+ * instrument's refusals are reported. */
+TEST_LOGGER4(castDetectionSettingsReplies)
+{
+    RBRGen4CastDetectionSettings actual;
+
+    TestIOBuffers_init(buffers,
+                       "settings prompt=on confirmation=on" RESPONSE_TERMINATOR
+                       "settings castdetection presreference=pressure_00" RESPONSE_TERMINATOR,
+                       0);
+    RBRGen4Error err = RBRGen4_getCastDetectionSettings(conn, &actual);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("pressure_00", actual.presReference);
+
+    TestIOBuffers_init(buffers, "ERR-105 command prohibited while logging" RESPONSE_TERMINATOR, 0);
+    err = RBRGen4_setCastDetectionSettings(conn, &actual);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_HARDWARE_ERROR, err, RBRGen4Error);
+
+    return true;
+}
+
+static RBRGen4Error setCastDetectionPresReference(RBRGen4 *conn, const char *reference)
+{
+    RBRGen4CastDetectionSettings settings = {.presThreshold = NAN, .condThreshold = NAN};
+    TEST_COPY_LABEL(settings.presReference, reference);
+    return RBRGen4_setCastDetectionSettings(conn, &settings);
+}
+
+static RBRGen4Error setCastDetectionCondReference(RBRGen4 *conn, const char *reference)
+{
+    RBRGen4CastDetectionSettings settings = {.presThreshold = NAN, .condThreshold = NAN};
+    TEST_COPY_LABEL(settings.condReference, reference);
+    return RBRGen4_setCastDetectionSettings(conn, &settings);
+}
+
+/* Each reference is checked before the command, which a space, a carriage
+ * return or a line feed would split. */
+TEST_LOGGER4(castDetectionSettingsRefusesNonTokens)
+{
+    TEST_ASSERT(TestValue_refusesNonTokens(conn, buffers, setCastDetectionPresReference));
+    TEST_ASSERT(TestValue_refusesNonTokens(conn, buffers, setCastDetectionCondReference));
+
+    return true;
+}
+
 TEST_LOGGER4(parameters)
 {
     RBRGen4Parameters expected = {
