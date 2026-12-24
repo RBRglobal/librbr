@@ -49,7 +49,8 @@ extern "C" {
  *                      exceed its size; an empty list selects every channel, and a list
  *                      RBRGen3_getLabelsList() returned as truncated selects only the labels it
  *                      holds
- * \param [in] sleepAfter whether the instrument should sleep after fetching
+ * \param [in] sleepAfter whether the instrument should sleep after fetching; the RBRtridente,
+ *                        RBRquadrante, turbidity and chlorophyll-a sensors refuse `true`
  * \param [in,out] sample the fetched sample; RBRGen3Sample.readings and RBRGen3Sample.size must be
  *                        set by the caller
  * \return #RBRGEN3_SUCCESS when a sample is successfully read

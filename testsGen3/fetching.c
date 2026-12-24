@@ -95,7 +95,7 @@ TEST_LOGGER3(fetchCommandBufferTooSmall)
     };
     RBRGEN3_SAMPLE_DECL(sample, TESTS_CHANNEL_MAX);
     TestIOBuffers_init(buffers, "", 0);
-    err = RBRGen3_fetch(&tiny, &channels, false, &sample);
+    err = RBRGen3_fetch(&tiny, &channels, true, &sample);
     TEST_ASSERT_ENUM_EQ(RBRGEN3_COMMAND_TOO_LONG, err, RBRGen3Error);
     TEST_ASSERT_STR_EQ("", buffers->writeBuffer);
 
@@ -103,7 +103,7 @@ TEST_LOGGER3(fetchCommandBufferTooSmall)
      * must not even do that. */
     tiny.lastActivityTime = -1;
     TestIOBuffers_init(buffers, "", 0);
-    err = RBRGen3_fetch(&tiny, &channels, false, &sample);
+    err = RBRGen3_fetch(&tiny, &channels, true, &sample);
     TEST_ASSERT_ENUM_EQ(RBRGEN3_COMMAND_TOO_LONG, err, RBRGen3Error);
     TEST_ASSERT_STR_EQ("", buffers->writeBuffer);
 
@@ -115,9 +115,9 @@ TEST_LOGGER3(fetchCommandBufferTooSmall)
  * than truncated or refused. */
 TEST_LOGGER3(fetchCommandExactlyFull)
 {
-    /* "fetch sleepafter = false, channels = temp" is 41 characters; with a
-     * capacity of 41 snprintf() has room for 40 of them plus its null. */
-    uint8_t commandBuffer[41];
+    /* "fetch sleepafter = true, channels = temp" is 40 characters; with a
+     * capacity of 40 snprintf() has room for 39 of them plus its null. */
+    uint8_t commandBuffer[40];
     uint8_t responseBuffer[RBRGEN3_RESPONSE_BUFFER_DEFAULT];
     RBRGen3Environment exact = conn->environment;
     exact.command = commandBuffer;
@@ -138,9 +138,9 @@ TEST_LOGGER3(fetchCommandExactlyFull)
     RBRGen3LabelsList channels = {.size = 1, .len = 1, .labels = (RBRGen3Label[]) {"temp"}};
     RBRGEN3_SAMPLE_DECL(sample, TESTS_CHANNEL_MAX);
     TestIOBuffers_init(buffers, "2000-01-01 03:22:42.000, -129.993424e+000" RESPONSE_TERMINATOR, 0);
-    err = RBRGen3_fetch(&tiny, &channels, false, &sample);
+    err = RBRGen3_fetch(&tiny, &channels, true, &sample);
     TEST_ASSERT_ENUM_EQ(RBRGEN3_SUCCESS, err, RBRGen3Error);
-    TEST_ASSERT_STR_EQ("fetch sleepafter = false, channels = temp" COMMAND_TERMINATOR,
+    TEST_ASSERT_STR_EQ("fetch sleepafter = true, channels = temp" COMMAND_TERMINATOR,
                        buffers->writeBuffer);
 
     return true;
@@ -292,7 +292,7 @@ TEST_LOGGER3(fetchEmptyLabelList)
     TestIOBuffers_init(buffers, "2000-01-01 03:22:42.000, -129.993424e+000" RESPONSE_TERMINATOR, 0);
     err = RBRGen3_fetch(conn, &empty, false, &sample);
     TEST_ASSERT_ENUM_EQ(RBRGEN3_SUCCESS, err, RBRGen3Error);
-    TEST_ASSERT_STR_EQ("fetch sleepafter = false" COMMAND_TERMINATOR, buffers->writeBuffer);
+    TEST_ASSERT_STR_EQ("fetch" COMMAND_TERMINATOR, buffers->writeBuffer);
     TEST_ASSERT_EQ(1, sample.channelCount, "%" PRIi32);
 
     return true;
@@ -309,7 +309,7 @@ TEST_LOGGER2(fetchLabelList)
     TestIOBuffers_init(buffers, "2000-01-01 03:22:42.000, -129.993424e+000" RESPONSE_TERMINATOR, 0);
     err = RBRGen3_fetch(conn, &channels, false, &sample);
     TEST_ASSERT_ENUM_EQ(RBRGEN3_SUCCESS, err, RBRGen3Error);
-    TEST_ASSERT_STR_EQ("fetch sleepafter = false" COMMAND_TERMINATOR, buffers->writeBuffer);
+    TEST_ASSERT_STR_EQ("fetch" COMMAND_TERMINATOR, buffers->writeBuffer);
 
     TestIOBuffers_init(buffers, "", 0);
     err = RBRGen3_fetch(conn, &overfull, false, &sample);
@@ -344,10 +344,64 @@ TEST_LOGGER3(fetchSplitsBeforeChannels)
     RBRGen3LabelsList channels = {.size = 1, .len = 1, .labels = (RBRGen3Label[]) {"temp"}};
     RBRGEN3_SAMPLE_DECL(sample, TESTS_CHANNEL_MAX);
     TestIOBuffers_init(buffers, "2000-01-01 03:22:42.000, -129.993424e+000" RESPONSE_TERMINATOR, 0);
-    err = RBRGen3_fetch(&tiny, &channels, false, &sample);
+    err = RBRGen3_fetch(&tiny, &channels, true, &sample);
     TEST_ASSERT_ENUM_EQ(RBRGEN3_SUCCESS, err, RBRGen3Error);
-    TEST_ASSERT_STR_EQ("fetch sleepafter = false, channels = temp" COMMAND_TERMINATOR,
+    TEST_ASSERT_STR_EQ("fetch sleepafter = true, channels = temp" COMMAND_TERMINATOR,
                        buffers->writeBuffer);
+
+    return true;
+}
+
+/* A buffer which holds "fetch" but not the channels parameter: the command is
+ * refused whole, not after its first word has gone out. */
+TEST_LOGGER3(fetchChannelsParameterTooLong)
+{
+    uint8_t commandBuffer[8];
+    RBRGen3Environment saved = conn->environment;
+    RBRGen3LabelsList channels = {.size = 1, .len = 1, .labels = (RBRGen3Label[]) {"t"}};
+    RBRGEN3_SAMPLE_DECL(sample, TESTS_CHANNEL_MAX);
+
+    TEST_ASSERT_ENUM_EQ(RBRGEN3_SUCCESS,
+                        RBRGen3_setCommandBuffer(conn, commandBuffer, sizeof(commandBuffer)),
+                        RBRGen3Error);
+    TestIOBuffers_init(buffers, "", 0);
+    RBRGen3Error err = RBRGen3_fetch(conn, &channels, false, &sample);
+    RBRGen3_setCommandBuffer(conn, saved.command, saved.commandCapacity);
+    TEST_ASSERT_ENUM_EQ(RBRGEN3_COMMAND_TOO_LONG, err, RBRGen3Error);
+    TEST_ASSERT_STR_EQ("", buffers->writeBuffer);
+
+    return true;
+}
+
+/* `sleepafter` is sent only to ask for it: false is what an instrument does
+ * without it, and an RBRtridente or another such sensor refuses the key. */
+TEST_LOGGER3(fetchSleepAfter)
+{
+    RBRGEN3_SAMPLE_DECL(sample, TESTS_CHANNEL_MAX);
+    RBRGen3LabelsList channels = {.size = 1, .len = 1, .labels = (RBRGen3Label[]) {"temp"}};
+    const struct {
+        RBRGen3LabelsList *channels;
+        bool sleepAfter;
+        const char *command;
+    } cases[] = {
+        {NULL, false, "fetch" COMMAND_TERMINATOR},
+        {NULL, true, "fetch sleepafter = true" COMMAND_TERMINATOR},
+        {&channels, false, "fetch channels = temp" COMMAND_TERMINATOR},
+        {&channels, true, "fetch sleepafter = true, channels = temp" COMMAND_TERMINATOR},
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        /* Awake, or the library wakes it first after a fetch which sleeps. */
+        conn->lastActivityTime = 0;
+        TestIOBuffers_init(buffers, "2000-01-01 03:22:42.000, 1.5" RESPONSE_TERMINATOR, 0);
+        RBRGen3Error err = RBRGen3_fetch(conn, cases[i].channels, cases[i].sleepAfter, &sample);
+        TEST_ASSERT_ENUM_EQ(RBRGEN3_SUCCESS, err, RBRGen3Error);
+        TEST_ASSERT_STR_EQ(cases[i].command, buffers->writeBuffer);
+        TEST_ASSERT_EQ(1.5, sample.readings[0], "%lf");
+    }
+
+    /* Awake for the next test. */
+    conn->lastActivityTime = 0;
 
     return true;
 }
@@ -356,7 +410,7 @@ TEST_LOGGER3(fetch)
 {
     FetchingTest tests[] = {
         {
-            .command = "fetch sleepafter = false" COMMAND_TERMINATOR,
+            .command = "fetch" COMMAND_TERMINATOR,
             .response = "2000-01-01 03:22:42.000, -129.993424e+000, 349.649536e-003, "
                         "500.022304e-003" RESPONSE_TERMINATOR,
             .passChannels = false,
@@ -375,7 +429,7 @@ TEST_LOGGER3(fetch)
                 },
         },
         {
-            .command = "fetch sleepafter = false" COMMAND_TERMINATOR,
+            .command = "fetch" COMMAND_TERMINATOR,
             .response = "2000-01-01 20:09:36.000, -129.805680e+000, Error-14, Error-14, "
                         "Error-14, 1.00000000e+000" RESPONSE_TERMINATOR,
             .passChannels = false,
@@ -397,7 +451,7 @@ TEST_LOGGER3(fetch)
         },
         {
             .command =
-                "fetch sleepafter = false, channels = temperature_00"
+                "fetch channels = temperature_00"
                 "|temperature_01|temperature_02|temperature_03|temperature_04" COMMAND_TERMINATOR,
             .response = "2000-01-01 00:00:00.000, 0.0, 1.0, 2.0, 3.0, 4.0" RESPONSE_TERMINATOR,
             .passChannels = true,
@@ -430,7 +484,7 @@ TEST_LOGGER3(fetch)
                 },
         },
         {
-            .command = "fetch sleepafter = false, channels ="
+            .command = "fetch channels ="
                        " aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
                        "|bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
                        "|ccccccccccccccccccccccccccccccc"

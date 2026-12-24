@@ -35,10 +35,12 @@ RBRGen3Error RBRGen3_fetch(RBRGen3 *conn, RBRGen3LabelsList *channels, bool slee
     char *commandBuffer = (char *) conn->environment.command;
     int32_t *commandBufferLength = &conn->commandBufferLength;
 
+    /* Without `sleepafter`, an instrument stays awake. Some sensors, such as
+     * the RBRtridente, refuse the key, so send it only to ask for sleep. */
     *commandBufferLength = snprintf(commandBuffer,
                                     (size_t) conn->environment.commandCapacity,
-                                    "fetch sleepafter = %s",
-                                    sleepAfter ? "true" : "false");
+                                    "fetch%s",
+                                    sleepAfter ? " sleepafter = true" : "");
 
     /*
      * If we have channel labels to pass, we can quickly exceed the length of
@@ -54,9 +56,14 @@ RBRGen3Error RBRGen3_fetch(RBRGen3 *conn, RBRGen3LabelsList *channels, bool slee
      * command across multiple callbacks.
      */
     if (channels != NULL && channels->len > 0 && conn->generation != RBRCOMMON_LOGGER2) {
-        /* Each label is written with its separator in one piece, so a label
-         * which cannot fit an empty buffer must be refused before any part of
-         * the command has gone out. */
+        const char *channelsParameter = sleepAfter ? ", channels =" : " channels =";
+
+        /* This parameter, and each label with its separator, are written in one
+         * piece, so one which cannot fit an empty buffer must be refused before
+         * any part of the command has gone out. */
+        if ((int32_t) strlen(channelsParameter) >= conn->environment.commandCapacity) {
+            return RBRGEN3_COMMAND_TOO_LONG;
+        }
         for (int32_t channel = 0; channel < channels->len; ++channel) {
             if (1 + strlen(channels->labels[channel]) >=
                 (size_t) conn->environment.commandCapacity) {
@@ -64,8 +71,7 @@ RBRGen3Error RBRGen3_fetch(RBRGen3 *conn, RBRGen3LabelsList *channels, bool slee
             }
         }
 
-        const char channelsParameter[] = ", channels =";
-        if (*commandBufferLength + (int32_t) sizeof(channelsParameter) >
+        if (*commandBufferLength + (int32_t) strlen(channelsParameter) + 1 >
             conn->environment.commandCapacity) {
             RBR_TRY(RBRGen3_sendBuffer(conn));
             *commandBufferLength = 0;

@@ -526,7 +526,12 @@ double RBRGen3Reading_setError(RBRGen3ReadingFlag flag, uint8_t value);
  * \see RBRGen3_readSample()
  */
 typedef struct RBRGen3Sample {
-    /** \brief The timestamp of the sample. */
+    /**
+     * \brief The timestamp of the sample.
+     *
+     * The RBRtridente, RBRquadrante, turbidity and chlorophyll-a sensors give a
+     * count of milliseconds, not a date.
+     */
     RBRGen3DateTime timestamp;
     /**
      * \brief The number of populated sample readings.
