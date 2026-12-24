@@ -1322,3 +1322,149 @@ RBRGen4Error RBRGen4_deleteSubscheduleAll(RBRGen4 *conn)
 {
     return RBRGen4_poolDeleteAll(conn, "subschedule");
 }
+
+/** \brief The API's spellings of RBRGen4MessageClass's values. */
+static const char *const RBRGen4MessageClass_names[RBRGEN4_MESSAGE_CLASS_COUNT] = {
+    [RBRGEN4_MESSAGE_CLASS_PURE] = "pure",
+    [RBRGEN4_MESSAGE_CLASS_VALUED] = "valued",
+};
+
+const char *RBRGen4MessageClass_name(RBRGen4MessageClass messageClass)
+{
+    if ((unsigned int) messageClass >= RBRGEN4_MESSAGE_CLASS_COUNT) {
+        return "unknown";
+    }
+    return RBRGen4MessageClass_names[messageClass];
+}
+
+/**
+ * \brief Find the message class a response value names.
+ *
+ * \param [in] value the response value
+ * \return the class, or #RBRGEN4_UNKNOWN_MESSAGE_CLASS
+ */
+static RBRGen4MessageClass RBRGen4MessageClass_parse(const char *value)
+{
+    return RBRGen4_parseName(value,
+                             RBRGen4MessageClass_names,
+                             RBRGEN4_MESSAGE_CLASS_COUNT,
+                             RBRGEN4_UNKNOWN_MESSAGE_CLASS);
+}
+
+/**
+ * \brief Set every member of a message but its label to what it reads as when
+ * the instrument does not report it.
+ *
+ * RBRGen4_setMessage() refuses a message in this state.
+ *
+ * \param [in,out] entry the RBRGen4Message
+ */
+static void RBRGen4Message_reset(void *entry)
+{
+    RBRGen4Message *message = entry;
+
+    RBR_RESET_EXCEPT(message, label);
+    message->messageClass = RBRGEN4_UNKNOWN_MESSAGE_CLASS;
+    /* `value` is reported only for a valued message. */
+    message->value = NAN;
+}
+
+RBRGen4Error RBRGen4_getMessage(RBRGen4 *conn, RBRGen4Message *message,
+                                RBRGen4LabelList *channelList)
+{
+    if (!RBRGen4_isLabel(message->label)) {
+        return RBRGEN4_INVALID_PARAMETER_VALUE;
+    }
+    /* Checks the list's storage before emptying it, as the other getters do. */
+    RBR_TRY(RBRGen4_resetLabelLists(&channelList, 1));
+
+    RBRGen4Message_reset(message);
+
+    RBR_TRY(RBRGen4_converse(conn, "message %s", message->label));
+
+    RBRGen4Error err = RBRGEN4_SUCCESS;
+    char *command = NULL;
+    RBRGen4ResponseParameter parameter;
+    while (true) {
+        RBRGen4_parseResponse(conn, &command, &parameter);
+
+        if (parameter.key == NULL || parameter.value == NULL) {
+            break;
+        } else if (strcmp(parameter.key, "class") == 0) {
+            message->messageClass = RBRGen4MessageClass_parse(parameter.value);
+        } else if (strcmp(parameter.key, "storage") == 0) {
+            message->storage = strcmp(parameter.value, "on") == 0;
+        } else if (strcmp(parameter.key, "value") == 0) {
+            message->value = RBRGen4_parseReal(parameter.value);
+        } else if (strcmp(parameter.key, "channellist") == 0 && channelList != NULL) {
+            err = RBRGen4_copyLabelList(channelList, parameter.value);
+        }
+    }
+
+    return err;
+}
+
+RBRGen4Error RBRGen4_setMessage(RBRGen4 *conn, const RBRGen4Message *message)
+{
+    if (!RBRGen4_isLabel(message->label) || message->messageClass >= RBRGEN4_MESSAGE_CLASS_COUNT) {
+        return RBRGEN4_INVALID_PARAMETER_VALUE;
+    }
+
+    RBRGen4_beginCommand(conn);
+    RBR_TRY(RBRGen4_appendCommand(conn,
+                                  "message %s class=%s storage=%s",
+                                  message->label,
+                                  RBRGen4MessageClass_name(message->messageClass),
+                                  message->storage ? "on" : "off"));
+    /* The instrument refuses `value` for a pure message, and refuses `na`: a
+     * value not set is left as it is. */
+    if (message->messageClass == RBRGEN4_MESSAGE_CLASS_VALUED) {
+        RBR_TRY(RBRGen4_appendSetReal(conn, "value", message->value));
+    }
+
+    return RBRGen4_converseBuffer(conn);
+}
+
+RBR_ASSERT_LABEL_FIRST(RBRGen4Message);
+
+RBRGen4Error RBRGen4_getMessagePool(RBRGen4 *conn, RBRGen4MessagePool *messagePool)
+{
+    return RBRGen4_getResetPool(conn,
+                                "message",
+                                (char *) messagePool->pool,
+                                (int32_t) sizeof(*messagePool->pool),
+                                messagePool->size,
+                                &messagePool->len,
+                                RBRGen4Message_reset);
+}
+
+RBRGen4Error RBRGen4_getMessageCount(RBRGen4 *conn, int32_t *count)
+{
+    return RBRGen4_getInt(conn, "message", "count", count);
+}
+
+RBRGen4Error RBRGen4_getMessageMaxCount(RBRGen4 *conn, int32_t *maxCount)
+{
+    return RBRGen4_getInt(conn, "message", "maxcount", maxCount);
+}
+
+RBRGen4Error RBRGen4_createMessage(RBRGen4 *conn, const char *label)
+{
+    return RBRGen4_poolAction(conn, "message", "create", label);
+}
+
+RBRGen4Error RBRGen4_deleteMessage(RBRGen4 *conn, const char *label)
+{
+    return RBRGen4_poolAction(conn, "message", "delete", label);
+}
+
+RBRGen4Error RBRGen4_deleteMessageAll(RBRGen4 *conn)
+{
+    return RBRGen4_poolDeleteAll(conn, "message");
+}
+
+RBRGen4Error RBRGen4_postMessage(RBRGen4 *conn, const char *label)
+{
+    /* `message post <label>` has the form of a pool action. */
+    return RBRGen4_poolAction(conn, "message", "post", label);
+}

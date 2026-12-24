@@ -263,6 +263,17 @@ extern "C" {
     }
 
 /**
+ * \brief Declare an empty RBRGen4MessagePool named \a name over a
+ * buffer of \a size_ entries declared alongside it as `name##Buffer`.
+ */
+#define RBRGEN4_MESSAGE_POOL_DECL(name, size_)          \
+    RBRGen4Message name##Buffer[size_];                 \
+    RBRGen4MessagePool name = (RBRGen4MessagePool)      \
+    {                                                   \
+        .size = (size_), .len = 0, .pool = name##Buffer \
+    }
+
+/**
  * \brief Declare an empty RBRGen4ConfigPool named \a name over a
  * buffer of \a size_ entries declared alongside it as `name##Buffer`.
  */

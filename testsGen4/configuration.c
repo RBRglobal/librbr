@@ -910,6 +910,7 @@ TEST_LOGGER4(poolsRejectMissingStorage)
     RBRGen4Config configs[1];
     RBRGen4Schedule schedules[1];
     RBRGen4Subschedule subschedules[1];
+    RBRGen4Message messages[1];
     const int32_t sizes[] = {1, 0, -1};
     RBRGen4Error err;
 
@@ -923,6 +924,10 @@ TEST_LOGGER4(poolsRejectMissingStorage)
         RBRGen4SubschedulePool subschedulePool = {
             .size = sizes[i],
             .pool = noPool ? NULL : subschedules,
+        };
+        RBRGen4MessagePool messagePool = {
+            .size = sizes[i],
+            .pool = noPool ? NULL : messages,
         };
 
         TestIOBuffers_init(buffers, "", 0);
@@ -938,6 +943,8 @@ TEST_LOGGER4(poolsRejectMissingStorage)
         TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
         err = RBRGen4_getSubschedulePool(conn, &subschedulePool);
         TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
+        err = RBRGen4_getMessagePool(conn, &messagePool);
+        TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
         TEST_ASSERT_STR_EQ("", buffers->writeBuffer);
     }
 
@@ -952,6 +959,7 @@ TEST_LOGGER4(poolEntriesAreRefusedBySetters)
 {
     RBRGEN4_SCHEDULE_POOL_DECL(schedules, 2);
     RBRGEN4_SUBSCHEDULE_POOL_DECL(subschedules, 2);
+    RBRGEN4_MESSAGE_POOL_DECL(messages, 2);
     RBRGen4Error err;
 
     TestIOBuffers_init(buffers, "schedule count=2 maxcount=8 list=a_1|a_2" RESPONSE_TERMINATOR, 0);
@@ -963,15 +971,22 @@ TEST_LOGGER4(poolEntriesAreRefusedBySetters)
     err = RBRGen4_getSubschedulePool(conn, &subschedules);
     TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
 
+    TestIOBuffers_init(buffers, "message count=2 maxcount=8 list=a_1|a_2" RESPONSE_TERMINATOR, 0);
+    err = RBRGen4_getMessagePool(conn, &messages);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+
     TestIOBuffers_init(buffers, "", 0);
     for (int32_t i = 0; i < 2; ++i) {
         const char *label = i == 0 ? "a_1" : "a_2";
         TEST_ASSERT_STR_EQ(label, schedules.pool[i].label);
         TEST_ASSERT_STR_EQ(label, subschedules.pool[i].label);
+        TEST_ASSERT_STR_EQ(label, messages.pool[i].label);
 
         err = RBRGen4_setSchedule(conn, &schedules.pool[i], NULL, NULL, NULL);
         TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
         err = RBRGen4_setSubschedule(conn, &subschedules.pool[i], NULL, NULL);
+        TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
+        err = RBRGen4_setMessage(conn, &messages.pool[i]);
         TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
     }
     TEST_ASSERT_STR_EQ("", buffers->writeBuffer);
@@ -1090,6 +1105,7 @@ TEST_LOGGER4(labelListsRejectMissingStorage)
             {&list, &goodList},
             {&goodList, &list},
         };
+        RBRGen4Message message = {.label = "valve_atm"};
 
         TestIOBuffers_init(buffers, "", 0);
         err = RBRGen4_getGroup(conn, &group, &channelList);
@@ -1106,6 +1122,8 @@ TEST_LOGGER4(labelListsRejectMissingStorage)
                 conn, &subschedule, subscheduleLists[j][0], subscheduleLists[j][1]);
             TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
         }
+        err = RBRGen4_getMessage(conn, &message, &list);
+        TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
         TEST_ASSERT_STR_EQ("", buffers->writeBuffer);
     }
 
@@ -5469,6 +5487,775 @@ TEST_LOGGER4(subscheduleSetInvalidLists)
         TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
         TEST_ASSERT_STR_EQ("", buffers->writeBuffer);
     }
+
+    return true;
+}
+
+/* The message pool, as every pool: only each message's label is reported,
+ * and the rest of every entry reads as not reported, whatever an earlier read
+ * left in it. */
+TEST_LOGGER4(messagelist)
+{
+    RBRGEN4_MESSAGE_POOL_DECL(actual, POOL_SIZE);
+    actualBuffer[0].value = 2.5f;
+    actualBuffer[1].storage = true;
+    actualBuffer[2].value = 1.0f;
+    snprintf(actualBuffer[2].label, sizeof(actualBuffer[2].label), "%s", "m_old");
+
+    TestIOBuffers_init(
+        buffers, "message count=2 maxcount=4 list=m_pure|valve_atm" RESPONSE_TERMINATOR, 0);
+
+    RBRGen4Error err = RBRGen4_getMessagePool(conn, &actual);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("message" COMMAND_TERMINATOR, buffers->writeBuffer);
+    TEST_ASSERT_EQ(2, actual.len, "%" PRIi32);
+    TEST_ASSERT_STR_EQ("m_pure", actual.pool[0].label);
+    TEST_ASSERT_STR_EQ("valve_atm", actual.pool[1].label);
+    TEST_ASSERT(isnan(actual.pool[0].value));
+    TEST_ASSERT_ENUM_EQ(
+        RBRGEN4_UNKNOWN_MESSAGE_CLASS, actual.pool[0].messageClass, RBRGen4MessageClass);
+    TEST_ASSERT_EQ(false, actual.pool[1].storage, "%d");
+    TEST_ASSERT_STR_EQ("", actual.pool[2].label);
+    TEST_ASSERT_FLOAT_EQ(0.0f, actual.pool[2].value, 0.0f);
+
+    return true;
+}
+
+TEST_LOGGER4(messagelistTooSmall)
+{
+    RBRGEN4_MESSAGE_POOL_DECL(actual, 1);
+
+    TestIOBuffers_init(
+        buffers, "message count=2 maxcount=4 list=m_pure|valve_atm" RESPONSE_TERMINATOR, 0);
+
+    RBRGen4Error err = RBRGen4_getMessagePool(conn, &actual);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_TRUNCATED, err, RBRGen4Error);
+    TEST_ASSERT_EQ(1, actual.len, "%" PRIi32);
+    TEST_ASSERT_STR_EQ("m_pure", actual.pool[0].label);
+
+    return true;
+}
+
+/* A label too long for an entry keeps what fits, and the labels after it are
+ * still read. */
+TEST_LOGGER4(messagelistLabelTooLong)
+{
+    RBRGEN4_MESSAGE_POOL_DECL(actual, POOL_SIZE);
+
+    TestIOBuffers_init(buffers,
+                       "message count=2 maxcount=4 "
+                       "list=mm_label_longer_than_31_characters|valve_atm" RESPONSE_TERMINATOR,
+                       0);
+
+    RBRGen4Error err = RBRGen4_getMessagePool(conn, &actual);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_TRUNCATED, err, RBRGen4Error);
+    TEST_ASSERT_EQ(2, actual.len, "%" PRIi32);
+    TEST_ASSERT_STR_EQ("mm_label_longer_than_31_charact", actual.pool[0].label);
+    TEST_ASSERT_STR_EQ("valve_atm", actual.pool[1].label);
+
+    return true;
+}
+
+TEST_LOGGER4(messagelistEmpty)
+{
+    /* A `none` list yields an empty pool, and entries left from an earlier
+     * read are cleared. */
+    RBRGEN4_MESSAGE_POOL_DECL(actual, POOL_SIZE);
+    snprintf(actualBuffer[0].label, sizeof(actualBuffer[0].label), "%s", "m_old");
+    actualBuffer[0].value = 2.5f;
+    actual.len = 1;
+
+    TestIOBuffers_init(buffers, "message count=0 maxcount=4 list=none" RESPONSE_TERMINATOR, 0);
+
+    RBRGen4Error err = RBRGen4_getMessagePool(conn, &actual);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_EQ(0, actual.len, "%" PRIi32);
+    TEST_ASSERT_STR_EQ("", actual.pool[0].label);
+    TEST_ASSERT_FLOAT_EQ(0.0f, actual.pool[0].value, 0.0f);
+
+    return true;
+}
+
+/* An error reply leaves an empty pool. */
+TEST_LOGGER4(messagelistFailed)
+{
+    RBRGEN4_MESSAGE_POOL_DECL(actual, POOL_SIZE);
+    snprintf(actualBuffer[0].label, sizeof(actualBuffer[0].label), "%s", "m_old");
+    actual.len = 1;
+
+    TestIOBuffers_init(buffers, "ERR-109 feature not available: 'message'" RESPONSE_TERMINATOR, 0);
+
+    RBRGen4Error err = RBRGen4_getMessagePool(conn, &actual);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_HARDWARE_ERROR, err, RBRGen4Error);
+    TEST_ASSERT_EQ(0, actual.len, "%" PRIi32);
+    TEST_ASSERT_STR_EQ("", actual.pool[0].label);
+
+    return true;
+}
+
+TEST_LOGGER4(messageCount)
+{
+    int32_t count = -1;
+
+    TestIOBuffers_init(buffers, "message count=2" RESPONSE_TERMINATOR, 0);
+
+    RBRGen4Error err = RBRGen4_getMessageCount(conn, &count);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("message count" COMMAND_TERMINATOR, buffers->writeBuffer);
+    TEST_ASSERT_EQ(2, count, "%" PRIi32);
+
+    return true;
+}
+
+TEST_LOGGER4(messageMaxCount)
+{
+    int32_t maxCount = -1;
+
+    TestIOBuffers_init(buffers, "message maxcount=4" RESPONSE_TERMINATOR, 0);
+
+    RBRGen4Error err = RBRGen4_getMessageMaxCount(conn, &maxCount);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("message maxcount" COMMAND_TERMINATOR, buffers->writeBuffer);
+    TEST_ASSERT_EQ(4, maxCount, "%" PRIi32);
+
+    return true;
+}
+
+TEST_LOGGER4(messageCreate)
+{
+    TestIOBuffers_init(buffers, "message create valve_atm" RESPONSE_TERMINATOR, 0);
+
+    RBRGen4Error err = RBRGen4_createMessage(conn, "valve_atm");
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("message create valve_atm" COMMAND_TERMINATOR, buffers->writeBuffer);
+
+    return true;
+}
+
+/* A label in use, a full pool and a label too long are each refused by the
+ * instrument. */
+TEST_LOGGER4(messageCreateRefused)
+{
+    const struct {
+        const char *label;
+        const char *response;
+        RBRGen4HardwareError expected;
+    } cases[] = {
+        {
+            .label = "m_pure",
+            .response = "ERR-120 'm_pure' is already in use",
+            .expected = RBRGEN4_HARDWARE_ERROR_LABEL_ALREADY_IN_USE,
+        },
+        {
+            .label = "m5",
+            .response = "ERR-129 no more than 4 entries allowed in list",
+            .expected = RBRGEN4_HARDWARE_ERROR_NO_MORE_ENTRIES_ALLOWED_IN_LIST,
+        },
+        {
+            .label = "m_0123456789012345678901234567890",
+            .response = "ERR-122 value 'm_0123456789012345678901234567890' is too long",
+            .expected = RBRGEN4_HARDWARE_ERROR_VALUE_IS_TOO_LONG,
+        },
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        char response[COMMAND_RESPONSE_SIZE];
+        char expected[COMMAND_RESPONSE_SIZE];
+        snprintf(response, sizeof(response), "%s" RESPONSE_TERMINATOR, cases[i].response);
+        snprintf(
+            expected, sizeof(expected), "message create %s" COMMAND_TERMINATOR, cases[i].label);
+        TestIOBuffers_init(buffers, response, 0);
+
+        RBRGen4Error err = RBRGen4_createMessage(conn, cases[i].label);
+        TEST_ASSERT_ENUM_EQ(RBRGEN4_HARDWARE_ERROR, err, RBRGen4Error);
+        TEST_ASSERT_STR_EQ(expected, buffers->writeBuffer);
+        TEST_ASSERT_ENUM_EQ(
+            cases[i].expected, RBRGen4_getLastHardwareError(conn), RBRGen4HardwareError);
+    }
+
+    return true;
+}
+
+TEST_LOGGER4(messageCreateEmptyLabel)
+{
+    TestIOBuffers_init(buffers, "", 0);
+
+    RBRGen4Error err = RBRGen4_createMessage(conn, "");
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("", buffers->writeBuffer);
+
+    return true;
+}
+
+TEST_LOGGER4(messageDelete)
+{
+    TestIOBuffers_init(buffers, "message delete valve_atm" RESPONSE_TERMINATOR, 0);
+
+    RBRGen4Error err = RBRGen4_deleteMessage(conn, "valve_atm");
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("message delete valve_atm" COMMAND_TERMINATOR, buffers->writeBuffer);
+
+    return true;
+}
+
+TEST_LOGGER4(messageDeleteEmptyLabel)
+{
+    TestIOBuffers_init(buffers, "", 0);
+
+    RBRGen4Error err = RBRGen4_deleteMessage(conn, "");
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("", buffers->writeBuffer);
+
+    return true;
+}
+
+TEST_LOGGER4(messageDeleteAll)
+{
+    TestIOBuffers_init(buffers, "message delete all" RESPONSE_TERMINATOR, 0);
+
+    RBRGen4Error err = RBRGen4_deleteMessageAll(conn);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("message delete all" COMMAND_TERMINATOR, buffers->writeBuffer);
+
+    return true;
+}
+
+/* `all`, in any case, names every message, and a space would send several
+ * labels: a create, a delete or a post of one message refuses both before
+ * the command. */
+TEST_LOGGER4(messageReservedLabel)
+{
+    TEST_ASSERT(TestLabel_refusesAll(conn, buffers, RBRGen4_createMessage));
+    TEST_ASSERT(TestLabel_refusesAll(conn, buffers, RBRGen4_deleteMessage));
+    TEST_ASSERT(TestLabel_refusesAll(conn, buffers, RBRGen4_postMessage));
+
+    return true;
+}
+
+static RBRGen4Error getMessageLabel(RBRGen4 *conn, const char *label)
+{
+    RBRGen4Message message = {0};
+    TEST_COPY_LABEL(message.label, label);
+    return RBRGen4_getMessage(conn, &message, NULL);
+}
+
+static RBRGen4Error setMessageLabel(RBRGen4 *conn, const char *label)
+{
+    RBRGen4Message message = {
+        .messageClass = RBRGEN4_MESSAGE_CLASS_PURE,
+    };
+    TEST_COPY_LABEL(message.label, label);
+    return RBRGen4_setMessage(conn, &message);
+}
+
+/* A message's label is checked before the command, by the getter and by the
+ * setter: a carriage return, a line feed, a space or a `/` would split or
+ * redirect it, and `all` names no message. */
+TEST_LOGGER4(messageRefusesNonLabels)
+{
+    TEST_ASSERT(TestLabel_refusesAll(conn, buffers, getMessageLabel));
+    TEST_ASSERT(TestLabel_refusesAll(conn, buffers, setMessageLabel));
+    TEST_ASSERT(TestLabel_acceptsValid(conn, buffers, getMessageLabel, "message"));
+
+    return true;
+}
+
+/* A pure message reports neither a value nor channels: they read as not set,
+ * whatever an earlier read left. */
+TEST_LOGGER4(messagePure)
+{
+    RBRGen4Message actual = {
+        .label = "m_pure",
+        .value = 5.0f,
+        .messageClass = RBRGEN4_MESSAGE_CLASS_VALUED,
+        .storage = true,
+    };
+    RBRGEN4_LABEL_LIST_DECL(channelList, 4);
+    channelList.len = 1;
+
+    TestIOBuffers_init(buffers, "message m_pure class=pure storage=off" RESPONSE_TERMINATOR, 0);
+
+    RBRGen4Error err = RBRGen4_getMessage(conn, &actual, &channelList);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("message m_pure" COMMAND_TERMINATOR, buffers->writeBuffer);
+    TEST_ASSERT_STR_EQ("m_pure", actual.label);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_MESSAGE_CLASS_PURE, actual.messageClass, RBRGen4MessageClass);
+    TEST_ASSERT_EQ(false, actual.storage, "%d");
+    TEST_ASSERT(isnan(actual.value));
+    TEST_ASSERT_EQ(0, channelList.len, "%" PRIi32);
+
+    return true;
+}
+
+/* A valued message bound to no channel. */
+TEST_LOGGER4(messageValued)
+{
+    RBRGen4Message actual = {
+        .label = "valve_atm",
+    };
+    RBRGEN4_LABEL_LIST_DECL(channelList, 4);
+    channelList.len = 1;
+
+    TestIOBuffers_init(buffers,
+                       "message valve_atm class=valued storage=on channellist=none "
+                       "value=1" RESPONSE_TERMINATOR,
+                       0);
+
+    RBRGen4Error err = RBRGen4_getMessage(conn, &actual, &channelList);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("message valve_atm" COMMAND_TERMINATOR, buffers->writeBuffer);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_MESSAGE_CLASS_VALUED, actual.messageClass, RBRGen4MessageClass);
+    TEST_ASSERT_EQ(true, actual.storage, "%d");
+    TEST_ASSERT_FLOAT_EQ(1.0f, actual.value, 0.0f);
+    TEST_ASSERT_EQ(0, channelList.len, "%" PRIi32);
+
+    return true;
+}
+
+/* A new valued message's value is not set: it reads `na`. */
+TEST_LOGGER4(messageValueNotSet)
+{
+    RBRGen4Message actual = {
+        .label = "m_na",
+        .value = 5.0f,
+    };
+
+    TestIOBuffers_init(buffers,
+                       "message m_na class=valued storage=off channellist=none "
+                       "value=na" RESPONSE_TERMINATOR,
+                       0);
+
+    RBRGen4Error err = RBRGen4_getMessage(conn, &actual, NULL);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_MESSAGE_CLASS_VALUED, actual.messageClass, RBRGen4MessageClass);
+    TEST_ASSERT_EQ(false, actual.storage, "%d");
+    TEST_ASSERT(isnan(actual.value));
+
+    return true;
+}
+
+/* The channels whose `messagelist` names the message, as on the message page:
+ * `channel valve_00 messagelist=valve_atm`. */
+TEST_LOGGER4(messageWithChannels)
+{
+    RBRGen4Message actual = {
+        .label = "valve_atm",
+    };
+    RBRGEN4_LABEL_LIST_DECL(channelList, 4);
+
+    TestIOBuffers_init(buffers,
+                       "message valve_atm class=valued storage=on channellist=valve_00 "
+                       "value=1" RESPONSE_TERMINATOR,
+                       0);
+
+    RBRGen4Error err = RBRGen4_getMessage(conn, &actual, &channelList);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_EQ(1, channelList.len, "%" PRIi32);
+    TEST_ASSERT_STR_EQ("valve_00", channelList.labels[0]);
+    TEST_ASSERT_FLOAT_EQ(1.0f, actual.value, 0.0f);
+
+    return true;
+}
+
+/* A channel list too small is reported, and the value after it is still read. */
+TEST_LOGGER4(messageChannelListTooSmall)
+{
+    RBRGen4Message actual = {
+        .label = "valve_atm",
+    };
+    RBRGEN4_LABEL_LIST_DECL(channelList, 1);
+
+    TestIOBuffers_init(buffers,
+                       "message valve_atm class=valued storage=on channellist=valve_00|valve_01 "
+                       "value=1" RESPONSE_TERMINATOR,
+                       0);
+
+    RBRGen4Error err = RBRGen4_getMessage(conn, &actual, &channelList);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_TRUNCATED, err, RBRGen4Error);
+    TEST_ASSERT_EQ(1, channelList.len, "%" PRIi32);
+    TEST_ASSERT_STR_EQ("valve_00", channelList.labels[0]);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_MESSAGE_CLASS_VALUED, actual.messageClass, RBRGen4MessageClass);
+    TEST_ASSERT_FLOAT_EQ(1.0f, actual.value, 0.0f);
+
+    return true;
+}
+
+/* Without a channel list, the channels are skipped. */
+TEST_LOGGER4(messageWithoutChannelList)
+{
+    RBRGen4Message actual = {
+        .label = "valve_atm",
+    };
+
+    TestIOBuffers_init(buffers,
+                       "message valve_atm class=valued storage=on channellist=valve_00|valve_01 "
+                       "value=1" RESPONSE_TERMINATOR,
+                       0);
+
+    RBRGen4Error err = RBRGen4_getMessage(conn, &actual, NULL);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_MESSAGE_CLASS_VALUED, actual.messageClass, RBRGen4MessageClass);
+    TEST_ASSERT_EQ(true, actual.storage, "%d");
+    TEST_ASSERT_FLOAT_EQ(1.0f, actual.value, 0.0f);
+
+    return true;
+}
+
+TEST_LOGGER4(messageWithUnknownClass)
+{
+    RBRGen4Message actual = {
+        .label = "valve_atm",
+    };
+
+    TestIOBuffers_init(
+        buffers, "message valve_atm class=sometimes storage=on" RESPONSE_TERMINATOR, 0);
+
+    RBRGen4Error err = RBRGen4_getMessage(conn, &actual, NULL);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_UNKNOWN_MESSAGE_CLASS, actual.messageClass, RBRGen4MessageClass);
+    TEST_ASSERT_EQ(true, actual.storage, "%d");
+    TEST_ASSERT(isnan(actual.value));
+
+    return true;
+}
+
+TEST_LOGGER4(messageFailed)
+{
+    RBRGen4Message actual = {
+        .label = "nosuch",
+        .value = 5.0f,
+        .messageClass = RBRGEN4_MESSAGE_CLASS_VALUED,
+        .storage = true,
+    };
+
+    TestIOBuffers_init(buffers, "ERR-117 'nosuch' is not a known qualifier" RESPONSE_TERMINATOR, 0);
+
+    RBRGen4Error err = RBRGen4_getMessage(conn, &actual, NULL);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_HARDWARE_ERROR, err, RBRGen4Error);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_HARDWARE_ERROR_UNKNOWN_QUALIFIER,
+                        RBRGen4_getLastHardwareError(conn),
+                        RBRGen4HardwareError);
+    TEST_ASSERT_STR_EQ("nosuch", actual.label);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_UNKNOWN_MESSAGE_CLASS, actual.messageClass, RBRGen4MessageClass);
+    TEST_ASSERT_EQ(false, actual.storage, "%d");
+    TEST_ASSERT(isnan(actual.value));
+
+    return true;
+}
+
+TEST_LOGGER4(messageEmptyLabel)
+{
+    /* An empty label is refused before the command. */
+    RBRGen4Message message = {
+        .label = "",
+    };
+
+    TestIOBuffers_init(buffers, "", 0);
+
+    RBRGen4Error err = RBRGen4_getMessage(conn, &message, NULL);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("", buffers->writeBuffer);
+
+    return true;
+}
+
+/**
+ * \brief Write a message and check the command sent, the instrument echoing
+ * it.
+ *
+ * \param [in] conn the instrument connection
+ * \param [in,out] buffers the test I/O buffers
+ * \param [in] message the message to write
+ * \param [in] command the command expected, without its terminator
+ * \return whether the command was accepted and is the one expected
+ */
+static bool test_setMessage(RBRGen4 *conn, TestIOBuffers *buffers, const RBRGen4Message *message,
+                            const char *command)
+{
+    char response[COMMAND_RESPONSE_SIZE];
+    char expected[COMMAND_RESPONSE_SIZE];
+    rbr_prepareCommandResponse(command, expected, response);
+    TestIOBuffers_init(buffers, response, 0);
+
+    RBRGen4Error err = RBRGen4_setMessage(conn, message);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ(expected, buffers->writeBuffer);
+
+    return true;
+}
+
+/* A pure message takes no value: the instrument refuses `value` with it
+ * (ERR-108), so a value left in the structure is not sent. */
+TEST_LOGGER4(messageSetPure)
+{
+    const RBRGen4Message message = {
+        .label = "m_pure",
+        .value = 2.0f,
+        .messageClass = RBRGEN4_MESSAGE_CLASS_PURE,
+        .storage = true,
+    };
+
+    return test_setMessage(conn, buffers, &message, "message m_pure class=pure storage=on");
+}
+
+TEST_LOGGER4(messageSetValued)
+{
+    const RBRGen4Message message = {
+        .label = "valve_atm",
+        .value = 1.0f,
+        .messageClass = RBRGEN4_MESSAGE_CLASS_VALUED,
+        .storage = true,
+    };
+
+    return test_setMessage(
+        conn, buffers, &message, "message valve_atm class=valued storage=on value=1");
+}
+
+/* A value not set is not sent: the instrument refuses `na` (ERR-115). */
+TEST_LOGGER4(messageSetValueNotSet)
+{
+    const RBRGen4Message message = {
+        .label = "m_na",
+        .value = NAN,
+        .messageClass = RBRGEN4_MESSAGE_CLASS_VALUED,
+        .storage = false,
+    };
+
+    return test_setMessage(conn, buffers, &message, "message m_na class=valued storage=off");
+}
+
+/* A message read back is written back unchanged; its channels, which are
+ * read-only, are not sent. */
+TEST_LOGGER4(messageSetAsRead)
+{
+    RBRGen4Message message = {
+        .label = "valve_atm",
+    };
+    RBRGEN4_LABEL_LIST_DECL(channelList, 4);
+
+    TestIOBuffers_init(buffers,
+                       "message valve_atm class=valued storage=on channellist=valve_00 "
+                       "value=1" RESPONSE_TERMINATOR,
+                       0);
+    RBRGen4Error err = RBRGen4_getMessage(conn, &message, &channelList);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+
+    return test_setMessage(
+        conn, buffers, &message, "message valve_atm class=valued storage=on value=1");
+}
+
+/* Reals which are not binary fractions travel in the instrument's own form,
+ * `%.9g`, exponent included: the firmware reads both forms back as it was
+ * sent them. */
+TEST_LOGGER4(messageRealForms)
+{
+    RBRGen4Message message = {
+        .label = "valve_atm",
+    };
+
+    TestIOBuffers_init(buffers,
+                       "message valve_atm class=valued storage=on channellist=none "
+                       "value=0.100000001" RESPONSE_TERMINATOR,
+                       0);
+    RBRGen4Error err = RBRGen4_getMessage(conn, &message, NULL);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_FLOAT_EQ(0.1f, message.value, 0.0f);
+
+    if (!test_setMessage(conn,
+                         buffers,
+                         &message,
+                         "message valve_atm class=valued storage=on value=0.100000001")) {
+        return false;
+    }
+
+    TestIOBuffers_init(buffers,
+                       "message valve_atm class=valued storage=on channellist=none "
+                       "value=-9.99999975e-05" RESPONSE_TERMINATOR,
+                       0);
+    err = RBRGen4_getMessage(conn, &message, NULL);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_FLOAT_EQ(-1e-4f, message.value, 0.0f);
+
+    return test_setMessage(
+        conn, buffers, &message, "message valve_atm class=valued storage=on value=-9.99999975e-05");
+}
+
+/* The longest command a message makes fits the default command buffer: 86
+ * characters and the terminator. */
+TEST_LOGGER4(messageSetLongest)
+{
+    RBRGen4Message message = {
+        .messageClass = RBRGEN4_MESSAGE_CLASS_VALUED,
+        .storage = false,
+        /* `%.9g` writes no float in more than 15 characters. */
+        .value = -1.17549435e-38f,
+    };
+    memset(message.label, 'm', RBRGEN4_LABEL_NAME_MAX);
+
+    /* The instrument's reply is not checked here: it only has to end the
+     * exchange, which it does by echoing the message's label. */
+    TestIOBuffers_init(buffers, "message mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm" RESPONSE_TERMINATOR, 0);
+    RBRGen4Error err = RBRGen4_setMessage(conn, &message);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_EQ(86 + 1, (int) strlen(buffers->writeBuffer), "%d");
+    TEST_ASSERT(strstr(buffers->writeBuffer, " value=-1.17549435e-38" COMMAND_TERMINATOR) != NULL);
+
+    return true;
+}
+
+/* An unknown class is refused before anything is sent. */
+TEST_LOGGER4(messageSetUnknownClass)
+{
+    const RBRGen4MessageClass classes[] = {
+        RBRGEN4_MESSAGE_CLASS_COUNT,
+        RBRGEN4_UNKNOWN_MESSAGE_CLASS,
+    };
+
+    for (size_t i = 0; i < sizeof(classes) / sizeof(classes[0]); ++i) {
+        const RBRGen4Message message = {
+            .label = "valve_atm",
+            .value = 1.0f,
+            .messageClass = classes[i],
+        };
+
+        TestIOBuffers_init(buffers, "", 0);
+
+        RBRGen4Error err = RBRGen4_setMessage(conn, &message);
+        TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
+        TEST_ASSERT_STR_EQ("", buffers->writeBuffer);
+    }
+
+    return true;
+}
+
+TEST_LOGGER4(messageSetEmptyLabel)
+{
+    const RBRGen4Message message = {
+        .label = "",
+    };
+
+    TestIOBuffers_init(buffers, "", 0);
+
+    RBRGen4Error err = RBRGen4_setMessage(conn, &message);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("", buffers->writeBuffer);
+
+    return true;
+}
+
+/* A message is read-only while a deployment is enabled. */
+TEST_LOGGER4(messageSetWhileEnabled)
+{
+    const RBRGen4Message message = {
+        .label = "m_go",
+        .messageClass = RBRGEN4_MESSAGE_CLASS_PURE,
+        .storage = true,
+    };
+
+    TestIOBuffers_init(buffers, "ERR-105 command prohibited while logging" RESPONSE_TERMINATOR, 0);
+
+    RBRGen4Error err = RBRGen4_setMessage(conn, &message);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_HARDWARE_ERROR, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("message m_go class=pure storage=on" COMMAND_TERMINATOR,
+                       buffers->writeBuffer);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_HARDWARE_ERROR_COMMAND_PROHIBITED_WHILE_LOGGING,
+                        RBRGen4_getLastHardwareError(conn),
+                        RBRGen4HardwareError);
+
+    return true;
+}
+
+/* Posted during an enabled deployment, the message is echoed once it has
+ * been processed. */
+TEST_LOGGER4(messagePost)
+{
+    TestIOBuffers_init(buffers, "message post m_go" RESPONSE_TERMINATOR, 0);
+
+    RBRGen4Error err = RBRGen4_postMessage(conn, "m_go");
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("message post m_go" COMMAND_TERMINATOR, buffers->writeBuffer);
+
+    return true;
+}
+
+/* A late reply to an earlier post of another message, such as one which
+ * timed out, is not taken for this post's: the reply must echo this
+ * message's label. */
+TEST_LOGGER4(messagePostSkipsReplyForAnother)
+{
+    /* Nothing an earlier test left is read. */
+    RBRGen4_resetResponseBuffer(conn);
+    TestIOBuffers_init(
+        buffers, "message post m_1" RESPONSE_TERMINATOR "message post m_2" RESPONSE_TERMINATOR, 0);
+
+    RBRGen4Error err = RBRGen4_postMessage(conn, "m_2");
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("message post m_2" COMMAND_TERMINATOR, buffers->writeBuffer);
+    /* The read buffer is served whole, so it is the line taken that shows
+     * which reply was. */
+    TEST_ASSERT_STR_EQ("message post m_2", conn->response.response);
+
+    return true;
+}
+
+/* The refusals of a post come back as hardware errors: no deployment is
+ * enabled (ERR-461), a valued message's value is not set (ERR-454), a channel
+ * lists a message which is not valued (ERR-460), or there is no such message
+ * (ERR-117). */
+TEST_LOGGER4(messagePostRefused)
+{
+    const struct {
+        const char *label;
+        const char *response;
+        RBRGen4HardwareError expected;
+    } cases[] = {
+        {
+            .label = "m_go",
+            .response = "ERR-461 cannot post a message while disabled",
+            .expected = RBRGEN4_HARDWARE_ERROR_CANNOT_POST_A_MESSAGE_WHILE_DISABLED,
+        },
+        {
+            .label = "m_na",
+            .response = "ERR-454 value of message 'm_na' is not set",
+            .expected = RBRGEN4_HARDWARE_ERROR_VALUE_OF_MESSAGE_IS_NOT_SET,
+        },
+        {
+            .label = "valve_atm",
+            .response = "ERR-460 message 'valve_atm' listed by a channel is not valued",
+            .expected = RBRGEN4_HARDWARE_ERROR_MESSAGE_LISTED_BY_A_CHANNEL_IS_NOT_VALUED,
+        },
+        {
+            .label = "nosuch",
+            .response = "ERR-117 'nosuch' is not a known qualifier",
+            .expected = RBRGEN4_HARDWARE_ERROR_UNKNOWN_QUALIFIER,
+        },
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        char response[COMMAND_RESPONSE_SIZE];
+        char expected[COMMAND_RESPONSE_SIZE];
+        snprintf(response, sizeof(response), "%s" RESPONSE_TERMINATOR, cases[i].response);
+        snprintf(expected, sizeof(expected), "message post %s" COMMAND_TERMINATOR, cases[i].label);
+        TestIOBuffers_init(buffers, response, 0);
+
+        RBRGen4Error err = RBRGen4_postMessage(conn, cases[i].label);
+        TEST_ASSERT_ENUM_EQ(RBRGEN4_HARDWARE_ERROR, err, RBRGen4Error);
+        TEST_ASSERT_STR_EQ(expected, buffers->writeBuffer);
+        TEST_ASSERT_ENUM_EQ(RBRGEN4_RESPONSE_ERROR, conn->response.type, RBRGen4ResponseType);
+        TEST_ASSERT_ENUM_EQ(
+            cases[i].expected, RBRGen4_getLastHardwareError(conn), RBRGen4HardwareError);
+    }
+
+    return true;
+}
+
+TEST_LOGGER4(messagePostEmptyLabel)
+{
+    TestIOBuffers_init(buffers, "", 0);
+
+    RBRGen4Error err = RBRGen4_postMessage(conn, "");
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("", buffers->writeBuffer);
 
     return true;
 }

@@ -255,3 +255,29 @@ TEST_LOGGER4(localeSubschedule)
 
     return true;
 }
+
+TEST_LOGGER4(localeMessage)
+{
+    RBRGen4Message actual = {
+        .label = "valve_atm",
+    };
+    const char *reply =
+        "message valve_atm class=valued storage=on channellist=none value=0.5" RESPONSE_TERMINATOR;
+
+    if (!Locale_enterComma()) {
+        return true;
+    }
+    TestIOBuffers_init(buffers, reply, 0);
+    RBRGen4Error getErr = RBRGen4_getMessage(conn, &actual, NULL);
+    TestIOBuffers_init(buffers, reply, 0);
+    RBRGen4Error setErr = RBRGen4_setMessage(conn, &actual);
+    Locale_leave();
+
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, getErr, RBRGen4Error);
+    TEST_ASSERT_FLOAT_EQ(0.5f, actual.value, 0.0f);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, setErr, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("message valve_atm class=valued storage=on value=0.5" COMMAND_TERMINATOR,
+                       buffers->writeBuffer);
+
+    return true;
+}

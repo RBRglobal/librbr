@@ -1213,6 +1213,10 @@ TEST_LOGGER4(unknownNames)
                       RBRGEN4_SUBSCHEDULE_BIN_DIRECTION_COUNT,
                       RBRGEN4_UNKNOWN_SUBSCHEDULE_BIN_DIRECTION,
                       "unknown");
+    TEST_UNKNOWN_NAME(RBRGen4MessageClass_name,
+                      RBRGEN4_MESSAGE_CLASS_COUNT,
+                      RBRGEN4_UNKNOWN_MESSAGE_CLASS,
+                      "unknown");
     TEST_UNKNOWN_NAME(RBRGen4DeploymentStatus_name,
                       RBRGEN4_DEPLOYMENT_STATUS_COUNT,
                       RBRGEN4_UNKNOWN_DEPLOYMENT_STATUS,

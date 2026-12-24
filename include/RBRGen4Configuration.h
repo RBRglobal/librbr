@@ -1883,6 +1883,352 @@ RBRGen4Error RBRGen4_deleteSubschedule(RBRGen4 *conn, const char *label);
 RBRGen4Error RBRGen4_deleteSubscheduleAll(RBRGen4 *conn);
 
 /**
+ * \brief What a message carries.
+ *
+ * \see RBRGen4Message.messageClass
+ */
+typedef enum RBRGen4MessageClass {
+    /** The message carries nothing beyond its publication; a new message's class. */
+    RBRGEN4_MESSAGE_CLASS_PURE,
+    /**
+     * Publishing the message writes RBRGen4Message.value, once, to every
+     * channel whose `messagelist` names it.
+     */
+    RBRGEN4_MESSAGE_CLASS_VALUED,
+    /** The number of specific classes. */
+    RBRGEN4_MESSAGE_CLASS_COUNT,
+    /** An unknown or unrecognized class. */
+    RBRGEN4_UNKNOWN_MESSAGE_CLASS,
+} RBRGen4MessageClass;
+
+/**
+ * \brief Get a human-readable string name for a message class.
+ *
+ * \param [in] messageClass the message class
+ * \return a string name for the message class
+ * \see RBRGen4Error_name() for a description of the format of names
+ */
+const char *RBRGen4MessageClass_name(RBRGen4MessageClass messageClass);
+
+/**
+ * \brief `message <message_label>` command parameters.
+ *
+ * A message is a named event published during a deployment: by a notifier
+ * (RBRGen4Notifier), by a sub-schedule on entry or exit
+ * (RBRGen4_setSubschedule()), by a schedule on exit (RBRGen4_setSchedule()),
+ * or by the host with RBRGen4_postMessage(). A sub-schedule can wait for one
+ * to enter or exit (RBRGen4Subschedule.entryMsg, RBRGen4Subschedule.exitMsg).
+ *
+ * Zero is the API default of the class (#RBRGEN4_MESSAGE_CLASS_PURE) and of
+ * `storage` (off), but not of `value`, which is not set (NaN, `na`) on a new
+ * valued message; 0 is sent as a value of 0. Start from
+ * RBRGen4_getMessage() of the message to keep what the instrument holds.
+ *
+ * A valued message is bound to a channel on the channel (`messagelist`),
+ * which this library does not offer: it reads which channels list the
+ * message, through RBRGen4_getMessage().
+ *
+ * \see RBRGen4MessagePool
+ * \see RBRGen4_getMessage()
+ * \see RBRGen4_setMessage()
+ */
+typedef struct RBRGen4Message {
+    /**
+     * \brief The message's label.
+     *
+     * Set by the caller to select the message to read.
+     */
+    char label[RBRGEN4_LABEL_NAME_MAX + 1];
+
+    /**
+     * \brief `value`: what publishing a #RBRGEN4_MESSAGE_CLASS_VALUED message
+     * writes to its channels, in their units.
+     *
+     * Applies only with that class; NaN when it does not apply or is not set
+     * (`na`).
+     */
+    float value;
+
+    /**
+     * \brief `class`: what the message carries.
+     *
+     * Named so that the header compiles as C++, where `class` is a keyword.
+     */
+    RBRGen4MessageClass messageClass;
+
+    /**
+     * \brief `storage`: whether each publication of the message is written to
+     * the dataset, whatever the storage of the schedule behind it.
+     */
+    bool storage;
+} RBRGen4Message;
+
+/**
+ * \brief Populate the parameters of a message.
+ *
+ * \command{message <message_label>}
+ *
+ * The caller sets RBRGen4Message.label to select the message. When
+ * \a channelList is given, the labels of the channels whose `messagelist`
+ * names the message are written to it. It is empty (`none`) for a pure
+ * message, and for a valued message that no channel's `messagelist` names.
+ *
+ * `value` reads as NaN for a pure message, which has none, and for a value
+ * not set (`na`). A class the library does not know is set to
+ * #RBRGEN4_UNKNOWN_MESSAGE_CLASS.
+ *
+ * \param [in] conn the instrument connection
+ * \param [in,out] message the message to read, selected by its label
+ * \param [in,out] channelList the channels that list the message, or `NULL` to skip them
+ * \return #RBRGEN4_SUCCESS when the message is successfully read
+ * \return #RBRGEN4_COMMAND_TOO_LONG when the command does not fit the command buffer
+ * \return #RBRGEN4_TIMEOUT when a timeout occurs
+ * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
+ * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
+ * \return #RBRGEN4_HARDWARE_ERROR when the message does not exist, or another hardware error
+ *         occurs
+ * \return #RBRGEN4_TRUNCATED when \a channelList cannot hold every reported channel, the first
+ *         RBRGen4LabelList.size being stored, or a channel label is longer than
+ *         #RBRGEN4_LABEL_NAME_MAX, what fits being stored; the rest of the message is still read
+ * \return #RBRGEN4_INVALID_PARAMETER_VALUE when the label is empty, holds a character other than a
+ *         letter, a digit, `_` or `-`, or is `all` in any case, or \a channelList is given
+ *         without storage: nothing is sent
+ * \see RBRGen4_getMessagePool()
+ * \see RBRGen4_setMessage()
+ */
+RBRGen4Error RBRGen4_getMessage(RBRGen4 *conn, RBRGen4Message *message,
+                                RBRGen4LabelList *channelList);
+
+/**
+ * \brief Set the parameters of a message.
+ *
+ * \command{message <message_label>}
+ *
+ * Sends the class and `storage`, and `value` only with
+ * #RBRGEN4_MESSAGE_CLASS_VALUED, as the instrument refuses it otherwise. A
+ * `value` of NaN is not sent either, and the instrument keeps its value. A
+ * message read back from an instrument can therefore be written to it
+ * unchanged; its channels are read-only, and are not sent.
+ *
+ * The longest command, 86 characters and the terminator, fits
+ * #RBRGEN4_COMMAND_BUFFER_DEFAULT.
+ *
+ * A write is not atomic when the instrument refuses a value: the parameters
+ * before the refused one in the command are applied.
+ *
+ * \param [in] conn the instrument connection
+ * \param [in] message the message to write
+ * \return #RBRGEN4_SUCCESS when the message is successfully written
+ * \return #RBRGEN4_COMMAND_TOO_LONG when the command does not fit the command buffer; nothing is
+ *         sent
+ * \return #RBRGEN4_TIMEOUT when a timeout occurs
+ * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
+ * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
+ * \return #RBRGEN4_HARDWARE_ERROR when the message does not exist, a deployment is enabled, or
+ *         another hardware error occurs
+ * \return #RBRGEN4_INVALID_PARAMETER_VALUE when the label is empty, holds a character other than a
+ *         letter, a digit, `_` or `-`, or is `all` in any case, or the class is unknown: nothing
+ *         is sent
+ * \see RBRGen4_getMessage()
+ */
+RBRGen4Error RBRGen4_setMessage(RBRGen4 *conn, const RBRGen4Message *message);
+
+/**
+ * \brief `message` command parameters. The `list` is stored in a user provided
+ * buffer (#pool).
+ *
+ * Each entry is a whole RBRGen4Message: 40 bytes on a Cortex-M4 built with
+ * GCC (short enums), so size the buffer for the messages you expect.
+ *
+ * \see RBRGen4_getMessagePool()
+ */
+typedef struct RBRGen4MessagePool {
+    /** \brief The number of messages #pool can hold. */
+    int32_t size;
+
+    /**
+     * \brief The number of messages stored in #pool. Never exceeds #size.
+     *
+     * \see RBRGen4_getMessageCount() for the number the instrument has.
+     * \see RBRGen4_getMessageMaxCount() for the number it can hold.
+     */
+    int32_t len;
+
+    /** \brief User provided buffer of the messages defined. */
+    RBRGen4Message *pool;
+} RBRGen4MessagePool;
+
+/**
+ * \brief Populate the pool of the instrument's messages.
+ *
+ * \command{message}
+ *
+ * Only the labels are reported, in the order the messages were created: each
+ * entry's label is filled, and the rest of it reads as RBRGen4_getMessage()
+ * leaves what the instrument does not report. RBRGen4_setMessage() refuses
+ * such an entry (#RBRGEN4_INVALID_PARAMETER_VALUE), so read the message's
+ * parameters with RBRGen4_getMessage() before writing it.
+ *
+ * \param [in] conn the instrument connection
+ * \param [in,out] messagePool the messages defined, labels only
+ * \return #RBRGEN4_SUCCESS when the messages are successfully read
+ * \return #RBRGEN4_COMMAND_TOO_LONG when the command does not fit the command buffer
+ * \return #RBRGEN4_TIMEOUT when a timeout occurs
+ * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
+ * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
+ * \return #RBRGEN4_HARDWARE_ERROR when the instrument reports a hardware error
+ * \return #RBRGEN4_TRUNCATED when \a messagePool cannot hold every reported message, the first
+ *         RBRGen4MessagePool.size being stored, or a message label is longer than
+ *         #RBRGEN4_LABEL_NAME_MAX, what fits being stored
+ * \return #RBRGEN4_INVALID_PARAMETER_VALUE when \a messagePool has no storage
+ * \see RBRGen4_getMessage()
+ */
+RBRGen4Error RBRGen4_getMessagePool(RBRGen4 *conn, RBRGen4MessagePool *messagePool);
+
+/**
+ * \brief Read the number of messages defined on the instrument.
+ *
+ * \command{message count}
+ *
+ * \param [in] conn the instrument connection
+ * \param [out] count the number of messages defined
+ * \return #RBRGEN4_SUCCESS when the count is successfully read
+ * \return #RBRGEN4_COMMAND_TOO_LONG when the command does not fit the command buffer
+ * \return #RBRGEN4_TIMEOUT when a timeout occurs
+ * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
+ * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
+ * \return #RBRGEN4_HARDWARE_ERROR when the count cannot be read, or another hardware error occurs
+ * \see RBRGen4_getMessagePool()
+ * \see RBRGen4_getMessageMaxCount()
+ */
+RBRGen4Error RBRGen4_getMessageCount(RBRGen4 *conn, int32_t *count);
+
+/**
+ * \brief Read the maximum number of messages the instrument can hold.
+ *
+ * \command{message maxcount}
+ *
+ * \param [in] conn the instrument connection
+ * \param [out] maxCount the maximum number of messages
+ * \return #RBRGEN4_SUCCESS when the maximum is successfully read
+ * \return #RBRGEN4_COMMAND_TOO_LONG when the command does not fit the command buffer
+ * \return #RBRGEN4_TIMEOUT when a timeout occurs
+ * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
+ * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
+ * \return #RBRGEN4_HARDWARE_ERROR when the maximum cannot be read, or another hardware error occurs
+ * \see RBRGen4_getMessageCount()
+ */
+RBRGen4Error RBRGen4_getMessageMaxCount(RBRGen4 *conn, int32_t *maxCount);
+
+/**
+ * \brief Create a message with default parameters.
+ *
+ * \command{message create <message_label>}
+ *
+ * A new message is pure, and its publications are not stored; configure it
+ * with RBRGen4_setMessage().
+ *
+ * \param [in] conn the instrument connection
+ * \param [in] label the label to give the new message
+ * \return #RBRGEN4_SUCCESS when the message is successfully created
+ * \return #RBRGEN4_COMMAND_TOO_LONG when the command does not fit the command buffer
+ * \return #RBRGEN4_TIMEOUT when a timeout occurs
+ * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
+ * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
+ * \return #RBRGEN4_HARDWARE_ERROR when the message cannot be created, as the label is in use or
+ *         the instrument holds as many messages as it can, a deployment is enabled, or another
+ *         hardware error occurs
+ * \return #RBRGEN4_INVALID_PARAMETER_VALUE when the label is NULL or empty, holds a character other
+ *         than a letter, a digit, `_` or `-`, or is `all` in any case, which the API reserves:
+ *         nothing is sent
+ * \see RBRGen4_deleteMessage()
+ */
+RBRGen4Error RBRGen4_createMessage(RBRGen4 *conn, const char *label);
+
+/**
+ * \brief Delete a message.
+ *
+ * \command{message delete <message_label>}
+ *
+ * The message is removed from every list that names it, and every parameter
+ * that names it, such as RBRGen4Subschedule.entryMsg, is unset.
+ *
+ * \param [in] conn the instrument connection
+ * \param [in] label the label of the message to delete
+ * \return #RBRGEN4_SUCCESS when the message is successfully deleted
+ * \return #RBRGEN4_COMMAND_TOO_LONG when the command does not fit the command buffer
+ * \return #RBRGEN4_TIMEOUT when a timeout occurs
+ * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
+ * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
+ * \return #RBRGEN4_HARDWARE_ERROR when the message does not exist, a deployment is enabled, or
+ *         another hardware error occurs
+ * \return #RBRGEN4_INVALID_PARAMETER_VALUE when the label is NULL or empty, holds a character other
+ *         than a letter, a digit, `_` or `-`, or is `all` in any case, which the API reserves:
+ *         nothing is sent (use RBRGen4_deleteMessageAll() to delete every one)
+ * \see RBRGen4_deleteMessageAll()
+ * \see RBRGen4_createMessage()
+ */
+RBRGen4Error RBRGen4_deleteMessage(RBRGen4 *conn, const char *label);
+
+/**
+ * \brief Delete every message.
+ *
+ * \command{message delete all}
+ *
+ * \param [in] conn the instrument connection
+ * \return #RBRGEN4_SUCCESS when the messages are successfully deleted
+ * \return #RBRGEN4_COMMAND_TOO_LONG when the command does not fit the command buffer
+ * \return #RBRGEN4_TIMEOUT when a timeout occurs
+ * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
+ * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
+ * \return #RBRGEN4_HARDWARE_ERROR when a deployment is enabled, or another hardware error occurs
+ * \see RBRGen4_deleteMessage()
+ */
+RBRGen4Error RBRGen4_deleteMessageAll(RBRGen4 *conn);
+
+/**
+ * \brief Publish a message once, on demand.
+ *
+ * \command{message post <message_label>}
+ *
+ * The message is processed like any other: a sub-schedule waiting for it
+ * enters or exits, and a valued message writes its value to its channels.
+ * The instrument answers once the resulting sub-schedule transitions have
+ * taken effect.
+ *
+ * A message can be posted only while a deployment is enabled. The instrument
+ * refuses the post with a hardware error, read with
+ * RBRGen4_getLastHardwareError():
+ * - RBRGEN4_HARDWARE_ERROR_CANNOT_POST_A_MESSAGE_WHILE_DISABLED when no
+ *   deployment is enabled (`ERR-461`);
+ * - RBRGEN4_HARDWARE_ERROR_VALUE_OF_MESSAGE_IS_NOT_SET when the message is
+ *   valued and its value is not set (`ERR-454`);
+ * - RBRGEN4_HARDWARE_ERROR_MESSAGE_LISTED_BY_A_CHANNEL_IS_NOT_VALUED when a
+ *   channel's `messagelist` names the message and it is not valued
+ *   (`ERR-460`).
+ *
+ * \param [in] conn the instrument connection
+ * \param [in] label the label of the message to publish
+ * \return #RBRGEN4_SUCCESS when the message is published
+ * \return #RBRGEN4_COMMAND_TOO_LONG when the command does not fit the command buffer
+ * \return #RBRGEN4_TIMEOUT when no answer arrives in time. The instrument may nevertheless have
+ *         received the post and published the message: it answers only once the resulting
+ *         transitions have taken effect. Posting again publishes the message a second time,
+ *         which may move a schedule on by one more sub-schedule and records the message again,
+ *         so check the instrument's state before you retry; the first post's late answer may
+ *         also be taken for the second's (see RBRGEN4_TIMEOUT).
+ * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
+ * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
+ * \return #RBRGEN4_HARDWARE_ERROR when the instrument refuses the post, as above, the message does
+ *         not exist, or another hardware error occurs
+ * \return #RBRGEN4_INVALID_PARAMETER_VALUE when the label is NULL or empty, holds a character other
+ *         than a letter, a digit, `_` or `-`, or is `all` in any case, which the API reserves:
+ *         nothing is sent
+ * \see RBRGen4_getLastHardwareError()
+ */
+RBRGen4Error RBRGen4_postMessage(RBRGen4 *conn, const char *label);
+
+/**
  * \brief `config <config_label>` command parameters.
  *
  * \see RBRGen4ConfigPool
