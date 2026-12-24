@@ -33,6 +33,8 @@ primary_domain = "c"
 highlight_language = "c"
 
 html_theme = "sphinx_rtd_theme"
+html_static_path = ["_static"]
+html_css_files = ["tables.css"]
 html_logo = str(DOC_DIR.parent / "res" / "rbr.svg")
 html_theme_options = {
     "logo_only": True,

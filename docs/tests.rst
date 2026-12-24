@@ -146,6 +146,13 @@ Adding a Test Module
 
 Test modules currently correspond exactly
 to documentation sections of instrument functionality.
+There are two exceptions.
+``testsGen4/internal.c`` tests internal helpers on their own,
+rather than through a public function,
+by including ``src/RBRGen4Internal.h``.
+``testsGen4/locale.c`` checks across several commands
+that numbers are read and written with a period
+in a locale which uses a comma.
 If you need to add a new test,
 it likely fits within one of the existing modules.
 However, if you're sure you do need a new module,
