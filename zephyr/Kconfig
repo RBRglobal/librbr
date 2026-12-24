@@ -25,7 +25,7 @@ config LIBRBR_GEN4
     default y
     help
         Compile the RBRGen4-prefixed API for Generation 4
-        (SL4/SEN4/L4) instruments.
+        (SL4/SEN4/L4) instruments, which speaks Gen4 command API 3.2.
 
 # Dynamic correction is independent of the generation options above.
 config LIBRBR_DYNAMIC_CORRECTION

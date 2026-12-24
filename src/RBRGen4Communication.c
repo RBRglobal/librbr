@@ -24,11 +24,11 @@ const char *RBRGen4LinkType_name(RBRGen4LinkType linkType)
         return "usb";
     case RBRGEN4_LINK_TYPE_SERIAL:
         return "serial";
-    case RBRGEN4_LINK_TYPE_COUNT:
-        return "link type count";
+    case RBRGEN4_LINK_TYPE_WIFI:
+        return "wifi";
     case RBRGEN4_UNKNOWN_LINK_TYPE:
     default:
-        return "unknown link type";
+        return "unknown";
     }
 }
 
@@ -108,8 +108,6 @@ const char *RBRGen4LinkSerialMode_name(RBRGen4LinkSerialMode mode)
         return "rs485f";
     case RBRGEN4_LINK_SERIAL_MODE_UART:
         return "uart";
-    case RBRGEN4_LINK_SERIAL_MODE_UART_IDLE_LOW:
-        return "uart_idlelow";
     case RBRGEN4_LINK_SERIAL_MODE_NONE:
     default:
         return "none";

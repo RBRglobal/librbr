@@ -184,12 +184,10 @@ int main(int argc, char *argv[])
         logCmdError(&conn, err, "Failed to get dataset");
         goto instrumentCleanup;
     }
-    printf("Dataset %s is %s, %" PRId64 " bytes, stored as %s, and ran"
-           " schedules:",
+    printf("Dataset %s is %s, %" PRId64 " bytes, and ran schedules:",
            dataset->label,
            RBRGen4DatasetStatus_name(dataset->status),
-           dataset->byteCount,
-           RBRGen4DataType_name(dataset->dataType));
+           dataset->byteCount);
     for (int32_t i = 0; i < scheduleList.len; i++) {
         printf(" %s", scheduleList.labels[i]);
     }

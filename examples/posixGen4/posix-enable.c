@@ -10,8 +10,8 @@
  * \brief Example of using the library to configure an instrument with a single
  * schedule and a single configuration measuring temperature and pressure.
  *
- * \warning Clears all groups, schedules, configs, and datasets, then tries to
- * enable the instrument.
+ * \warning Clears all groups, schedules, sub-schedules, configs, and datasets,
+ * then tries to enable the instrument.
  */
 
 /* Required for errno. */
@@ -42,15 +42,18 @@
 #define TEMPERATURE "temperature_00"
 
 #define GROUP_PT_LABEL "gr_pt"
-#define GROUP_PT_CHANNELS     \
-    (RBRGen4Label[])          \
-    {                         \
-        PRESSURE, TEMPERATURE \
+#define GROUP_PT_CHANNELS       \
+    (RBRGen4ChannelReference[]) \
+    {                           \
+        PRESSURE, TEMPERATURE   \
     }
 #define GROUP_PT_CHANNEL_COUNT 2
 
-#define SCHEDULE_PT_LABEL  "sch_asc_pt"
-#define SCHEDULE_PT_PERIOD 1000
+/* The schedule samples continuously through one sub-schedule, every
+ * SCHEDULE_PT_PERIOD milliseconds. */
+#define SUBSCHEDULE_PT_LABEL "ss_asc_pt"
+#define SCHEDULE_PT_LABEL    "sch_asc_pt"
+#define SCHEDULE_PT_PERIOD   1000
 
 #define SCHEDULE_PT_GROUPS \
     (RBRGen4Label[])       \
@@ -58,6 +61,13 @@
         GROUP_PT_LABEL     \
     }
 #define SCHEDULE_PT_GROUP_COUNT 1
+
+#define SCHEDULE_PT_SUBSCHEDULES \
+    (RBRGen4Label[])             \
+    {                            \
+        SUBSCHEDULE_PT_LABEL     \
+    }
+#define SCHEDULE_PT_SUBSCHEDULE_COUNT 1
 
 #define CONFIG_ASCENT_LABEL "cf_ascent"
 #define CONFIG_ASCENT_SCHEDULES \
@@ -149,6 +159,13 @@ int main(int argc, char *argv[])
         goto fileCleanup;
     }
 
+    /* Stop before anything below disables an instrument with an older API or
+     * deletes its datasets: libRBR 3.0 needs API 3.x. */
+    err = requireApiVersion3(&conn, programName);
+    if (err) {
+        goto instrumentCleanup;
+    }
+
     RBRGen4Link link;
     err = RBRGen4_getLink(&conn, &link);
     if (err) {
@@ -203,6 +220,11 @@ int main(int argc, char *argv[])
     err = RBRGen4_deleteScheduleAll(&conn);
     if (err) {
         logCmdError(&conn, err, "Failed to delete all schedules");
+        goto instrumentCleanup;
+    }
+    err = RBRGen4_deleteSubscheduleAll(&conn);
+    if (err) {
+        logCmdError(&conn, err, "Failed to delete all sub-schedules");
         goto instrumentCleanup;
     }
     err = RBRGen4_deleteGroupAll(&conn);
@@ -264,10 +286,10 @@ int main(int argc, char *argv[])
         logCmdError(&conn, err, "Failed to get new group");
         goto instrumentCleanup;
     }
-    const RBRGen4LabelList groupPtChannelList = {
+    const RBRGen4ChannelReferenceList groupPtChannelList = {
         .size = GROUP_PT_CHANNEL_COUNT,
         .len = GROUP_PT_CHANNEL_COUNT,
-        .labels = GROUP_PT_CHANNELS,
+        .references = GROUP_PT_CHANNELS,
     };
     err = RBRGen4_setGroup(&conn, &groupPt, &groupPtChannelList);
     if (err) {
@@ -275,7 +297,35 @@ int main(int argc, char *argv[])
         goto instrumentCleanup;
     }
 
-    /* Create a schedule with our new group */
+    /* Create a sub-schedule which samples continuously */
+    RBRGen4Subschedule subschedule = {
+        .label = SUBSCHEDULE_PT_LABEL,
+    };
+    err = RBRGen4_createSubschedule(&conn, subschedule.label);
+    if (err) {
+        logCmdError(&conn, err, "Failed to create new sub-schedule");
+        goto instrumentCleanup;
+    }
+    /* Get default instrument sub-schedule parameters */
+    err = RBRGen4_getSubschedule(&conn, &subschedule, NULL, NULL);
+    if (err) {
+        logCmdError(&conn, err, "Failed to get new sub-schedule");
+        goto instrumentCleanup;
+    }
+    /* Sample every SCHEDULE_PT_PERIOD ms from the start of the deployment to
+     * its end, releasing every acquisition as a sample */
+    subschedule.entryCond = RBRGEN4_SUBSCHEDULE_ENTRY_COND_IMMEDIATE;
+    subschedule.exitCond = RBRGEN4_SUBSCHEDULE_EXIT_COND_NONE;
+    subschedule.period = SCHEDULE_PT_PERIOD;
+    subschedule.window = RBRGEN4_SUBSCHEDULE_WINDOW_OFF;
+    subschedule.downsampling = false;
+    err = RBRGen4_setSubschedule(&conn, &subschedule, NULL, NULL);
+    if (err) {
+        logCmdError(&conn, err, "Failed to set new sub-schedule");
+        goto instrumentCleanup;
+    }
+
+    /* Create a schedule with our new group and sub-schedule */
     RBRGen4Schedule schedule = {
         .label = SCHEDULE_PT_LABEL,
     };
@@ -285,14 +335,14 @@ int main(int argc, char *argv[])
         goto instrumentCleanup;
     }
     /* Get default instrument schedule parameters */
-    err = RBRGen4_getSchedule(&conn, &schedule, NULL);
+    err = RBRGen4_getSchedule(&conn, &schedule, NULL, NULL, NULL);
     if (err) {
         logCmdError(&conn, err, "Failed to get new schedule");
         goto instrumentCleanup;
     }
-    /* Set desired instrument schedule parameters */
-    schedule.mode = RBRGEN4_SCHEDULE_MODE_CONTINUOUS;
-    schedule.parameters.continuous.period = SCHEDULE_PT_PERIOD;
+    /* Set desired instrument schedule parameters: run the sub-schedule once,
+     * which never ends */
+    schedule.repeat = RBRGEN4_SCHEDULE_REPEAT_OFF;
     /* Store the schedule's data where the instrument offers to */
     if (schedule.storage != RBRGEN4_SCHEDULE_STORAGE_UNAVAILABLE) {
         schedule.storage = RBRGEN4_SCHEDULE_STORAGE_ON;
@@ -302,7 +352,12 @@ int main(int argc, char *argv[])
         .len = SCHEDULE_PT_GROUP_COUNT,
         .labels = SCHEDULE_PT_GROUPS,
     };
-    err = RBRGen4_setSchedule(&conn, &schedule, &scheduleGroupList);
+    const RBRGen4LabelList scheduleSubscheduleList = {
+        .size = SCHEDULE_PT_SUBSCHEDULE_COUNT,
+        .len = SCHEDULE_PT_SUBSCHEDULE_COUNT,
+        .labels = SCHEDULE_PT_SUBSCHEDULES,
+    };
+    err = RBRGen4_setSchedule(&conn, &schedule, &scheduleGroupList, &scheduleSubscheduleList, NULL);
     if (err) {
         logCmdError(&conn, err, "Failed to set new schedule");
         goto instrumentCleanup;
@@ -362,7 +417,7 @@ int main(int argc, char *argv[])
      * does not store data takes no dataset label. */
     const char *datasetLabel =
         schedule.storage == RBRGEN4_SCHEDULE_STORAGE_UNAVAILABLE ? NULL : NEW_DATASET_LABEL;
-    err = RBRGen4_verify(&conn, &config, datasetLabel, RBRGEN4_STORAGE_MODE_NORMAL, &loggingState);
+    err = RBRGen4_verify(&conn, &config, datasetLabel, &loggingState);
     if (err) {
         logCmdError(&conn, err, "Failed to verify instrument configuration");
         goto instrumentCleanup;
@@ -370,7 +425,7 @@ int main(int argc, char *argv[])
     printf("%s: Instrument configuration verified\n", programName);
 
     /* Enable the instrument */
-    err = RBRGen4_enable(&conn, &config, datasetLabel, RBRGEN4_STORAGE_MODE_NORMAL, &loggingState);
+    err = RBRGen4_enable(&conn, &config, datasetLabel, &loggingState);
     if (err) {
         logCmdError(&conn, err, "Failed to enable instrument");
         goto instrumentCleanup;
@@ -380,7 +435,7 @@ int main(int argc, char *argv[])
            RBRGen4InstrumentState_name(loggingState));
 
     /* Check deployment status (depending on the value of deployment.startTime
-     * set above, we expect to either be gated or sampling). */
+     * set above, we expect to either be gated or active). */
     err = RBRGen4_getDeployment(&conn, &deployment);
     if (err) {
         logCmdError(&conn, err, "Failed to get deployment");

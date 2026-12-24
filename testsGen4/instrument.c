@@ -14,7 +14,11 @@
 #include <math.h>
 
 #include "tests.h"
+#include "RBRGen4Communication.h"
+#include "RBRGen4Configuration.h"
+#include "RBRGen4Deployment.h"
 #include "RBRGen4Instrument.h"
+#include "RBRGen4Memory.h"
 
 typedef struct IdTest {
     const char *response;
@@ -28,17 +32,17 @@ TEST_LOGGER4(id4)
         {
             .response = "id4 model=L4 "
                         "sn=999999 "
-                        "fwversion=2.0.0 "
-                        "semver=2.0.0-rc3-14-g5e07a2c91 "
+                        "fwversion=3.0.0 "
+                        "semver=3.0.0-beta.0-10-g1bb23d9c8 "
                         "fwtype=150 "
-                        "apiversion=2.1" RESPONSE_TERMINATOR,
+                        "apiversion=3.2" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
             .expected =
                 {
                     .model = "L4",
-                    .fwVersion = "2.0.0",
-                    .semver = "2.0.0-rc3-14-g5e07a2c91",
-                    .apiVersion = "2.1",
+                    .fwVersion = "3.0.0",
+                    .semver = "3.0.0-beta.0-10-g1bb23d9c8",
+                    .apiVersion = "3.2",
                     .sn = 999999,
                     .fwType = 150,
                 },
@@ -47,15 +51,15 @@ TEST_LOGGER4(id4)
         {
             .response = "id4 model=L4 "
                         "sn=999999 "
-                        "fwversion=2.0.0 "
-                        "semver=2.0.0-rc3-14-g5e07a2c91 "
+                        "fwversion=3.0.0 "
+                        "semver=3.0.0-beta.0-10-g1bb23d9c8 "
                         "fwtype=150" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
             .expected =
                 {
                     .model = "L4",
-                    .fwVersion = "2.0.0",
-                    .semver = "2.0.0-rc3-14-g5e07a2c91",
+                    .fwVersion = "3.0.0",
+                    .semver = "3.0.0-beta.0-10-g1bb23d9c8",
                     .apiVersion = "",
                     .sn = 999999,
                     .fwType = 150,
@@ -96,6 +100,7 @@ TEST_LOGGER4(id4)
     return true;
 }
 
+/* The names are the API's spellings. */
 typedef struct PowerTest {
     const char *response;
     RBRGen4Error expectedError;
@@ -111,12 +116,12 @@ TEST_LOGGER4(power)
             .expected = RBRGEN4_POWER_SOURCE_USB,
         },
         {
-            .response = "instrument power source=ext" RESPONSE_TERMINATOR,
+            .response = "instrument power source=external" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
             .expected = RBRGEN4_POWER_SOURCE_EXTERNAL,
         },
         {
-            .response = "instrument power source=int" RESPONSE_TERMINATOR,
+            .response = "instrument power source=internal" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
             .expected = RBRGEN4_POWER_SOURCE_INTERNAL,
         },
@@ -133,6 +138,42 @@ TEST_LOGGER4(power)
         TEST_ASSERT_ENUM_EQ(tests[i].expectedError, err, RBRGen4Error);
         TEST_ASSERT_ENUM_EQ(tests[i].expected, actual, RBRGen4PowerSource);
     }
+
+    TEST_ASSERT_STR_EQ("usb", RBRGen4PowerSource_name(RBRGEN4_POWER_SOURCE_USB));
+    TEST_ASSERT_STR_EQ("internal", RBRGen4PowerSource_name(RBRGEN4_POWER_SOURCE_INTERNAL));
+    TEST_ASSERT_STR_EQ("external", RBRGen4PowerSource_name(RBRGEN4_POWER_SOURCE_EXTERNAL));
+
+    return true;
+}
+
+/*
+ * After the echo of the command, a reply carries keys, not more of a path: a
+ * late reply to a command whose path extends this one's, such as one which
+ * timed out, is skipped rather than read as this reply with its keys unknown.
+ */
+TEST_LOGGER4(skipsReplyWithLongerPath)
+{
+    RBRGen4Instrument instrument;
+    TestIOBuffers_init(buffers,
+                       "instrument outputformat sn=off schedulelabel=on datetime=on "
+                       "crc=off" RESPONSE_TERMINATOR
+                       "instrument sn=123456 model=L4" RESPONSE_TERMINATOR,
+                       0);
+    RBRGen4Error err = RBRGen4_getInstrument(conn, &instrument);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_EQ(123456, instrument.sn, "%" PRIi32);
+    TEST_ASSERT_STR_EQ("L4", instrument.model);
+    TEST_ASSERT_EQ(buffers->readBufferSize, buffers->readBufferPos, "%" PRIi32);
+
+    RBRGen4PowerSource source;
+    TestIOBuffers_init(buffers,
+                       "instrument power internal voltage=14.21 batterytype=nimh "
+                       "used=100" RESPONSE_TERMINATOR
+                       "instrument power source=usb" RESPONSE_TERMINATOR,
+                       0);
+    err = RBRGen4_getPowerSource(conn, &source);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_POWER_SOURCE_USB, source, RBRGen4PowerSource);
 
     return true;
 }
@@ -155,6 +196,16 @@ TEST_LOGGER4(powerinternal)
     TEST_ASSERT_FLOAT_EQ(expected.voltage, actual.voltage, 0.001f);
     TEST_ASSERT_ENUM_EQ(expected.batteryType, actual.batteryType, RBRGen4InternalBatteryType);
     TEST_ASSERT_FLOAT_EQ(expected.used, actual.used, 0.01f);
+
+    TestIOBuffers_init(buffers,
+                       "instrument power internal voltage=14.21 batterytype=other "
+                       "used=100.100e+003" RESPONSE_TERMINATOR,
+                       0);
+    err = RBRGen4_getPowerInternal(conn, &actual);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_ENUM_EQ(
+        RBRGEN4_INTERNAL_BATTERY_OTHER, actual.batteryType, RBRGen4InternalBatteryType);
+    TEST_ASSERT_STR_EQ("other", RBRGen4InternalBatteryType_displayName(actual.batteryType));
 
     return true;
 }
@@ -198,6 +249,12 @@ TEST_LOGGER4(setPowerInternalBatteryType)
             .response = "instrument power internal batterytype=nimh" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
             .batteryType = RBRGEN4_INTERNAL_BATTERY_NIMH,
+        },
+        {
+            .command = "instrument power internal batterytype=other" COMMAND_TERMINATOR,
+            .response = "instrument power internal batterytype=other" RESPONSE_TERMINATOR,
+            .expectedError = RBRGEN4_SUCCESS,
+            .batteryType = RBRGEN4_INTERNAL_BATTERY_OTHER,
         },
         {
             .command = "instrument power internal batterytype=none" COMMAND_TERMINATOR,
@@ -361,10 +418,11 @@ typedef struct InstrumentCommandTest {
 TEST_LOGGER4(conn)
 {
     InstrumentCommandTest tests[] = {
+        /* A developer build reports its semver; a released one does not. */
         {
             .response = "instrument state=disabled sn=999999 model=L4 pn=9999999revA "
-                        "fwversion=2.0.0 semver=2.0.0-rc3-14-g5e07a2c91 fwtype=150 "
-                        "fwlock=off datatype=float64 name=L4 apiversion=2.1" RESPONSE_TERMINATOR,
+                        "fwversion=3.0.0 semver=3.0.0-beta.0-10-g1bb23d9c8 fwtype=150 "
+                        "fwlock=off name=L4 apiversion=3.2" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
             .expected =
                 {
@@ -372,76 +430,71 @@ TEST_LOGGER4(conn)
                     .sn = 999999,
                     .model = "L4",
                     .pn = "9999999revA",
-                    .fwVersion = "2.0.0",
-                    .semver = "2.0.0-rc3-14-g5e07a2c91",
+                    .fwVersion = "3.0.0",
+                    .semver = "3.0.0-beta.0-10-g1bb23d9c8",
                     .fwType = 150,
                     .fwLock = false,
-                    .dataType = RBRGEN4_DATA_TYPE_FLOAT64,
                     .name = "L4",
-                    .apiVersion = "2.1",
+                    .apiVersion = "3.2",
                 },
         },
-        /* An enabled instrument with the firmware locked, and the extended
-         * name and part number populated. */
+        /* `busversion`, reported while unlocked, is not modelled. */
         {
-            .response = "instrument state=enabled sn=210000 model=RBRsolo4 "
-                        "pn=L3-M11-BEC11-SC11-ST11-SP11 fwversion=1.0.0 "
-                        "semver=1.0.0-rc2-8-gb36d0f4 fwtype=130 fwlock=on "
-                        "datatype=float32 name=RBRsolo^4_T.D!fast32" RESPONSE_TERMINATOR,
+            .response = "instrument state=enabled sn=999999 model=L4 pn=9999999revA "
+                        "fwversion=3.0.0 semver=3.0.0-beta.0-10-g1bb23d9c8 fwtype=150 "
+                        "fwlock=off name=L4 busversion=9 apiversion=3.2" RESPONSE_TERMINATOR,
+            .expectedError = RBRGEN4_SUCCESS,
+            .expected =
+                {
+                    .state = RBRGEN4_INSTRUMENT_STATE_ENABLED,
+                    .sn = 999999,
+                    .model = "L4",
+                    .pn = "9999999revA",
+                    .fwVersion = "3.0.0",
+                    .semver = "3.0.0-beta.0-10-g1bb23d9c8",
+                    .fwType = 150,
+                    .fwLock = false,
+                    .name = "L4",
+                    .apiVersion = "3.2",
+                },
+        },
+        /* The extended name, with its punctuation. */
+        {
+            .response = "instrument state=enabled sn=210000 model=RBRsolo4 pn=0123456revA "
+                        "fwversion=3.0.0 fwtype=130 fwlock=off name=RBRsolo^4_T.D!fast32 "
+                        "apiversion=3.0" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
             .expected =
                 {
                     .state = RBRGEN4_INSTRUMENT_STATE_ENABLED,
                     .sn = 210000,
                     .model = "RBRsolo4",
-                    .pn = "L3-M11-BEC11-SC11-ST11-SP11",
-                    .fwVersion = "1.0.0",
-                    .semver = "1.0.0-rc2-8-gb36d0f4",
+                    .pn = "0123456revA",
+                    .fwVersion = "3.0.0",
+                    .semver = "",
+                    .fwType = 130,
+                    .fwLock = false,
+                    .name = "RBRsolo^4_T.D!fast32",
+                    .apiVersion = "3.0",
+                },
+        },
+        /* Firmware locked to its version, and no extended name. */
+        {
+            .response = "instrument state=disabled sn=210000 model=RBRsolo4 pn=0123456revA "
+                        "fwversion=3.0.0 fwtype=130 fwlock=on apiversion=3.0" RESPONSE_TERMINATOR,
+            .expectedError = RBRGEN4_SUCCESS,
+            .expected =
+                {
+                    .state = RBRGEN4_INSTRUMENT_STATE_DISABLED,
+                    .sn = 210000,
+                    .model = "RBRsolo4",
+                    .pn = "0123456revA",
+                    .fwVersion = "3.0.0",
+                    .semver = "",
                     .fwType = 130,
                     .fwLock = true,
-                    .dataType = RBRGEN4_DATA_TYPE_FLOAT32,
-                    .name = "RBRsolo^4_T.D!fast32",
-                },
-        },
-        /* calfloat64 is reported only during a calibration-mode deployment. */
-        {
-            .response = "instrument state=enabled sn=210000 model=RBRsolo4 pn=012345revA "
-                        "fwversion=1.0.0 semver=1.0.0 fwtype=130 fwlock=off "
-                        "datatype=calfloat64 name=RBRsolo4" RESPONSE_TERMINATOR,
-            .expectedError = RBRGEN4_SUCCESS,
-            .expected =
-                {
-                    .state = RBRGEN4_INSTRUMENT_STATE_ENABLED,
-                    .sn = 210000,
-                    .model = "RBRsolo4",
-                    .pn = "012345revA",
-                    .fwVersion = "1.0.0",
-                    .semver = "1.0.0",
-                    .fwType = 130,
-                    .fwLock = false,
-                    .dataType = RBRGEN4_DATA_TYPE_CALFLOAT64,
-                    .name = "RBRsolo4",
-                },
-        },
-        /* An unrecognized data type must not be reported as float32, which is
-         * the zero value of the enum. */
-        {
-            .response = "instrument state=disabled sn=999999 model=L4 pn=9999999revA "
-                        "fwversion=2.0.0 semver=2.0.0 fwtype=150 fwlock=off "
-                        "datatype=float128 name=L4" RESPONSE_TERMINATOR,
-            .expectedError = RBRGEN4_SUCCESS,
-            .expected =
-                {
-                    .state = RBRGEN4_INSTRUMENT_STATE_DISABLED,
-                    .sn = 999999,
-                    .model = "L4",
-                    .pn = "9999999revA",
-                    .fwVersion = "2.0.0",
-                    .semver = "2.0.0",
-                    .fwType = 150,
-                    .fwLock = false,
-                    .dataType = RBRGEN4_UNKNOWN_DATA_TYPE,
-                    .name = "L4",
+                    .name = "",
+                    .apiVersion = "3.0",
                 },
         },
         {0},
@@ -462,7 +515,6 @@ TEST_LOGGER4(conn)
         TEST_ASSERT_STR_EQ(tests[i].expected.semver, actual.semver);
         TEST_ASSERT_EQ(tests[i].expected.fwType, actual.fwType, "%" PRIi32);
         TEST_ASSERT_ENUM_EQ(tests[i].expected.fwLock, actual.fwLock, bool);
-        TEST_ASSERT_ENUM_EQ(tests[i].expected.dataType, actual.dataType, RBRGen4DataType);
         TEST_ASSERT_STR_EQ(tests[i].expected.name, actual.name);
         TEST_ASSERT_STR_EQ(tests[i].expected.apiVersion, actual.apiVersion);
     }
@@ -606,6 +658,37 @@ TEST_LOGGER4(openUnsupportedVersusCallbackError)
     return true;
 }
 
+/* An error is reported as `ERR-nnn <message>` and a warning as
+ * `WRN-nnn <message>` (errors.yaml): the space separates the number from the
+ * message, and is not part of it. */
+TEST_LOGGER4(hardwareErrorMessage)
+{
+    RBRGen4PowerSource actual;
+
+    TestIOBuffers_init(buffers, "ERR-406 cannot pause while disabled" RESPONSE_TERMINATOR, 0);
+    RBRGen4Error err = RBRGen4_getPowerSource(conn, &actual);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_HARDWARE_ERROR, err, RBRGen4Error);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_HARDWARE_ERROR_CANNOT_PAUSE_WHILE_DISABLED,
+                        RBRGen4_getLastHardwareError(conn),
+                        RBRGen4HardwareError);
+    TEST_ASSERT_STR_EQ("cannot pause while disabled", RBRGen4_getLastHardwareErrorMessage(conn));
+
+    TestIOBuffers_init(
+        buffers, "WRN-435 instrument state is already disabled" RESPONSE_TERMINATOR, 0);
+    err = RBRGen4_getPowerSource(conn, &actual);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_HARDWARE_ERROR, err, RBRGen4Error);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_RESPONSE_WARNING, conn->response.type, RBRGen4ResponseType);
+    TEST_ASSERT_STR_EQ("instrument state is already disabled", conn->response.response);
+
+    /* A number alone has no message. */
+    TestIOBuffers_init(buffers, "ERR-406" RESPONSE_TERMINATOR, 0);
+    err = RBRGen4_getPowerSource(conn, &actual);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_HARDWARE_ERROR, err, RBRGen4Error);
+    TEST_ASSERT(RBRGen4_getLastHardwareErrorMessage(conn) == NULL);
+
+    return true;
+}
+
 /* Replacing the buffers carries nothing over from the old ones: the response
  * state is reset as by RBRGen4_resetResponseBuffer() when the response buffer
  * changes, and the next command goes out through the new command buffer. */
@@ -620,7 +703,7 @@ TEST_LOGGER4(setCommandAndResponseBuffers)
     /* Leave a second response buffered behind a hardware error. */
     TestIOBuffers_init(buffers,
                        "ERR-108 invalid argument to command: 'bogus'" RESPONSE_TERMINATOR
-                       "instrument power source=ext" RESPONSE_TERMINATOR,
+                       "instrument power source=external" RESPONSE_TERMINATOR,
                        0);
     err = RBRGen4_getPowerSource(conn, &actual);
     TEST_ASSERT_ENUM_EQ(RBRGEN4_HARDWARE_ERROR, err, RBRGen4Error);
@@ -644,7 +727,7 @@ TEST_LOGGER4(setCommandAndResponseBuffers)
     /* The buffered second response is gone with the old buffer, so the reply
      * the instrument sends now answers this command; it was built in the new
      * command buffer. */
-    TestIOBuffers_init(buffers, "instrument power source=int" RESPONSE_TERMINATOR, 0);
+    TestIOBuffers_init(buffers, "instrument power source=internal" RESPONSE_TERMINATOR, 0);
     err = RBRGen4_getPowerSource(conn, &actual);
     TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
     TEST_ASSERT_ENUM_EQ(RBRGEN4_POWER_SOURCE_INTERNAL, actual, RBRGen4PowerSource);
@@ -672,7 +755,7 @@ TEST_LOGGER4(resetResponseBuffer)
      * buffered behind it. */
     TestIOBuffers_init(buffers,
                        "ERR-108 invalid argument to command: 'bogus'" RESPONSE_TERMINATOR
-                       "instrument power source=ext" RESPONSE_TERMINATOR,
+                       "instrument power source=external" RESPONSE_TERMINATOR,
                        0);
     err = RBRGen4_getPowerSource(conn, &actual);
     TEST_ASSERT_ENUM_EQ(RBRGEN4_HARDWARE_ERROR, err, RBRGen4Error);
@@ -687,7 +770,7 @@ TEST_LOGGER4(resetResponseBuffer)
 
     /* Without the reset, the buffered second response would answer this
      * command instead of the one the instrument sends now. */
-    TestIOBuffers_init(buffers, "instrument power source=int" RESPONSE_TERMINATOR, 0);
+    TestIOBuffers_init(buffers, "instrument power source=internal" RESPONSE_TERMINATOR, 0);
     err = RBRGen4_getPowerSource(conn, &actual);
     TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
     TEST_ASSERT_ENUM_EQ(RBRGEN4_POWER_SOURCE_INTERNAL, actual, RBRGen4PowerSource);
@@ -704,7 +787,7 @@ TEST_LOGGER4(responseBufferOverflow)
 
     /* One line longer than the buffer, followed by the reply. */
     static char response[RBRGEN4_RESPONSE_BUFFER_DEFAULT + 64];
-    const char *rest = "instrument power source=int" RESPONSE_TERMINATOR;
+    const char *rest = "instrument power source=internal" RESPONSE_TERMINATOR;
     size_t overlong = sizeof(response) - strlen(RESPONSE_TERMINATOR) - strlen(rest) - 1;
     memset(response, 'a', overlong);
     strcpy(response + overlong, RESPONSE_TERMINATOR);
@@ -752,7 +835,7 @@ TEST_LOGGER4(responseBufferOverflowReply)
     TEST_ASSERT_ENUM_EQ(RBRGEN4_RESPONSE_TOO_LONG, err, RBRGen4Error);
 
     /* Nothing of the oversized line lingers. */
-    TestIOBuffers_init(buffers, "instrument power source=int" RESPONSE_TERMINATOR, 0);
+    TestIOBuffers_init(buffers, "instrument power source=internal" RESPONSE_TERMINATOR, 0);
     err = RBRGen4_getPowerSource(conn, &actual);
     TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
     TEST_ASSERT_ENUM_EQ(RBRGEN4_POWER_SOURCE_INTERNAL, actual, RBRGen4PowerSource);
@@ -849,7 +932,7 @@ TEST_LOGGER4(responseBufferOverflowAtBoundary)
     RBRGen4PowerSource actual;
 
     static char response[RBRGEN4_RESPONSE_BUFFER_DEFAULT + 64];
-    const char *rest = "instrument power source=int" RESPONSE_TERMINATOR;
+    const char *rest = "instrument power source=internal" RESPONSE_TERMINATOR;
     memset(response, 'a', RBRGEN4_RESPONSE_BUFFER_DEFAULT - 1);
     strcpy(response + RBRGEN4_RESPONSE_BUFFER_DEFAULT - 1, RESPONSE_TERMINATOR);
     strcat(response, rest);
@@ -880,7 +963,7 @@ TEST_LOGGER4(responseBufferOverflowInterrupted)
     TEST_ASSERT_ENUM_EQ(RBRGEN4_CALLBACK_ERROR, err, RBRGen4Error);
 
     /* Nothing of the oversized line ever follows; the next reply is whole. */
-    TestIOBuffers_init(buffers, "instrument power source=int" RESPONSE_TERMINATOR, 0);
+    TestIOBuffers_init(buffers, "instrument power source=internal" RESPONSE_TERMINATOR, 0);
     err = RBRGen4_getPowerSource(conn, &actual);
     TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
     TEST_ASSERT_ENUM_EQ(RBRGEN4_POWER_SOURCE_INTERNAL, actual, RBRGen4PowerSource);
@@ -921,11 +1004,377 @@ TEST_LOGGER4(responseBufferOverflowTimeout)
 
     TestIOBuffers_init(buffers,
                        "aaaaaaaa" RESPONSE_TERMINATOR
-                       "instrument power source=int" RESPONSE_TERMINATOR,
+                       "instrument power source=internal" RESPONSE_TERMINATOR,
                        0);
     err = RBRGen4_getPowerSource(conn, &actual);
     TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
     TEST_ASSERT_ENUM_EQ(RBRGEN4_POWER_SOURCE_INTERNAL, actual, RBRGen4PowerSource);
+
+    return true;
+}
+
+typedef struct HardwareErrorTest {
+    int32_t code;
+    RBRGen4HardwareError error;
+    const char *name;
+} HardwareErrorTest;
+
+/*
+ * The codes API 3.2 adds, and those it documents which were missing, have the
+ * numbers the instrument reports and the messages of the API's error table,
+ * placeholders left out, as names.
+ */
+static const HardwareErrorTest hardwareErrorTests[] = {
+    {
+        .code = 128,
+        .error = RBRGEN4_HARDWARE_ERROR_MISPLACED_ARGUMENT,
+        .name = "misplaced argument",
+    },
+    {
+        .code = 406,
+        .error = RBRGEN4_HARDWARE_ERROR_CANNOT_PAUSE_WHILE_DISABLED,
+        .name = "cannot pause while disabled",
+    },
+    {
+        .code = 407,
+        .error = RBRGEN4_HARDWARE_ERROR_CANNOT_RESUME_WHILE_DISABLED,
+        .name = "cannot resume while disabled",
+    },
+    {
+        .code = 445,
+        .error = RBRGEN4_HARDWARE_ERROR_REQUIRED_NUMBER_OF_SCHEDULES_EXCEEDS_LIMIT,
+        .name = "required number of schedules exceeds limit",
+    },
+    {
+        .code = 446,
+        .error = RBRGEN4_HARDWARE_ERROR_CANNOT_PAUSE_A_GATED_DEPLOYMENT,
+        .name = "cannot pause a gated deployment",
+    },
+    {
+        .code = 447,
+        .error = RBRGEN4_HARDWARE_ERROR_CANNOT_RESUME_A_GATED_DEPLOYMENT,
+        .name = "cannot resume a gated deployment",
+    },
+    {
+        .code = 448,
+        .error = RBRGEN4_HARDWARE_ERROR_TOO_MANY_CHANNEL_READINGS_IN_SCHEDULE,
+        .name = "too many channel readings in schedule",
+    },
+    {
+        .code = 449,
+        .error = RBRGEN4_HARDWARE_ERROR_SCHEDULE_HAS_NO_SUBSCHEDULES,
+        .name = "schedule has no sub-schedules",
+    },
+    {
+        .code = 450,
+        .error = RBRGEN4_HARDWARE_ERROR_SUBSCHEDULE_NEVER_EXITS_AND_IS_NOT_LAST_IN_ITS_SCHEDULE,
+        .name = "sub-schedule never exits and is not last in its schedule",
+    },
+    {
+        .code = 451,
+        .error = RBRGEN4_HARDWARE_ERROR_KEY_OF_SUBSCHEDULE_IS_NOT_SET,
+        .name = "key of sub-schedule is not set",
+    },
+    {
+        .code = 452,
+        .error = RBRGEN4_HARDWARE_ERROR_REPEATCOUNT_OF_SCHEDULE_IS_NOT_SET,
+        .name = "repeatcount of schedule is not set",
+    },
+    {
+        .code = 453,
+        .error = RBRGEN4_HARDWARE_ERROR_KEY_OF_NOTIFIER_IS_NOT_SET,
+        .name = "key of notifier is not set",
+    },
+    {
+        .code = 454,
+        .error = RBRGEN4_HARDWARE_ERROR_VALUE_OF_MESSAGE_IS_NOT_SET,
+        .name = "value of message is not set",
+    },
+    {
+        .code = 456,
+        .error =
+            RBRGEN4_HARDWARE_ERROR_REFERENCE_IS_NOT_RELEASED_BY_A_SCHEDULE_OF_THE_CONFIGURATION,
+        .name = "reference is not released by a schedule of the configuration",
+    },
+    {
+        .code = 457,
+        .error = RBRGEN4_HARDWARE_ERROR_WINDOW_SETTINGS_OF_SUBSCHEDULE_ARE_INCONSISTENT,
+        .name = "window settings of sub-schedule are inconsistent",
+    },
+    {
+        .code = 458,
+        .error =
+            RBRGEN4_HARDWARE_ERROR_CHANNEL_OF_AN_AGGREGATING_SCHEDULE_IS_NOT_AN_AGGREGATE_CHANNEL,
+        .name = "channel of an aggregating schedule is not an aggregate channel",
+    },
+    {
+        .code = 459,
+        .error =
+            RBRGEN4_HARDWARE_ERROR_RAW_MODE_IS_NOT_AVAILABLE_WITH_A_NOTIFIER_OR_A_WINDOW_REFERENCE,
+        .name = "raw mode is not available with a notifier or a window reference",
+    },
+    {
+        .code = 460,
+        .error = RBRGEN4_HARDWARE_ERROR_MESSAGE_LISTED_BY_A_CHANNEL_IS_NOT_VALUED,
+        .name = "message listed by a channel is not valued",
+    },
+    {
+        .code = 461,
+        .error = RBRGEN4_HARDWARE_ERROR_CANNOT_POST_A_MESSAGE_WHILE_DISABLED,
+        .name = "cannot post a message while disabled",
+    },
+    {
+        .code = 462,
+        .error =
+            RBRGEN4_HARDWARE_ERROR_RAW_MODE_IS_NOT_AVAILABLE_WITH_CAST_DETECTION_OR_THE_WET_SWITCH,
+        .name = "raw mode is not available with cast detection or the wet switch",
+    },
+    {
+        .code = 463,
+        .error = RBRGEN4_HARDWARE_ERROR_SUBSCHEDULE_TAKES_NO_SAMPLES_BUT_NEEDS_THEM,
+        .name = "sub-schedule takes no samples but needs them",
+    },
+    {0},
+};
+
+TEST_LOGGER4(hardwareErrorNames)
+{
+    for (int i = 0; hardwareErrorTests[i].name != NULL; i++) {
+        const HardwareErrorTest *test = &hardwareErrorTests[i];
+        TEST_ASSERT_EQ(test->code, (int32_t) test->error, "%" PRIi32);
+        TEST_ASSERT_STR_EQ(test->name,
+                           RBRGen4HardwareError_name((RBRGen4HardwareError) test->code));
+    }
+
+    return true;
+}
+
+/**
+ * \brief Check the name a function gives a count, an unknown value and one past
+ * every enumerator.
+ */
+#define TEST_UNKNOWN_NAME(_name, _count, _unknown, _expected) \
+    do {                                                      \
+        TEST_ASSERT_STR_EQ(_expected, _name(_count));         \
+        TEST_ASSERT_STR_EQ(_expected, _name(_unknown));       \
+        TEST_ASSERT_STR_EQ(_expected, _name(_unknown + 1));   \
+    } while (0)
+
+/* A count and an unknown value share one name, to spare the flash a string of
+ * each would take; it is never NULL, so it can be printed. */
+TEST_LOGGER4(unknownNames)
+{
+    (void) conn;
+    (void) buffers;
+
+    TEST_UNKNOWN_NAME(
+        RBRGen4Error_name, RBRGEN4_ERROR_COUNT, RBRGEN4_UNKNOWN_ERROR, "unknown error");
+    TEST_UNKNOWN_NAME(
+        RBRGen4DataType_name, RBRGEN4_DATA_TYPE_COUNT, RBRGEN4_UNKNOWN_DATA_TYPE, "unknown");
+    TEST_UNKNOWN_NAME(RBRGen4ResponseType_name,
+                      RBRGEN4_RESPONSE_TYPE_COUNT,
+                      RBRGEN4_RESPONSE_UNKNOWN_TYPE,
+                      "unknown");
+    TEST_UNKNOWN_NAME(
+        RBRGen4LinkType_name, RBRGEN4_LINK_TYPE_COUNT, RBRGEN4_UNKNOWN_LINK_TYPE, "unknown");
+    TEST_UNKNOWN_NAME(RBRGen4ScheduleStream_name,
+                      RBRGEN4_SCHEDULE_STREAM_COUNT,
+                      RBRGEN4_UNKNOWN_SCHEDULE_STREAM,
+                      "unknown");
+    TEST_UNKNOWN_NAME(RBRGen4ScheduleRepeat_name,
+                      RBRGEN4_SCHEDULE_REPEAT_COUNT,
+                      RBRGEN4_UNKNOWN_SCHEDULE_REPEAT,
+                      "unknown");
+    TEST_UNKNOWN_NAME(RBRGen4ChannelNature_name,
+                      RBRGEN4_CHANNEL_NATURE_COUNT,
+                      RBRGEN4_UNKNOWN_CHANNEL_NATURE,
+                      "unknown");
+    TEST_UNKNOWN_NAME(RBRGen4SettingsState_name,
+                      RBRGEN4_SETTINGS_STATE_COUNT,
+                      RBRGEN4_UNKNOWN_SETTINGS_STATE,
+                      "unknown");
+    TEST_UNKNOWN_NAME(RBRGen4ScheduleStorage_name,
+                      RBRGEN4_SCHEDULE_STORAGE_COUNT,
+                      RBRGEN4_UNKNOWN_SCHEDULE_STORAGE,
+                      "unknown");
+    TEST_UNKNOWN_NAME(RBRGen4SubscheduleEntryCond_name,
+                      RBRGEN4_SUBSCHEDULE_ENTRY_COND_COUNT,
+                      RBRGEN4_UNKNOWN_SUBSCHEDULE_ENTRY_COND,
+                      "unknown");
+    TEST_UNKNOWN_NAME(RBRGen4SubscheduleExitCond_name,
+                      RBRGEN4_SUBSCHEDULE_EXIT_COND_COUNT,
+                      RBRGEN4_UNKNOWN_SUBSCHEDULE_EXIT_COND,
+                      "unknown");
+    TEST_UNKNOWN_NAME(RBRGen4SubscheduleWindow_name,
+                      RBRGEN4_SUBSCHEDULE_WINDOW_COUNT,
+                      RBRGEN4_UNKNOWN_SUBSCHEDULE_WINDOW,
+                      "unknown");
+    TEST_UNKNOWN_NAME(RBRGen4SubscheduleBinDirection_name,
+                      RBRGEN4_SUBSCHEDULE_BIN_DIRECTION_COUNT,
+                      RBRGEN4_UNKNOWN_SUBSCHEDULE_BIN_DIRECTION,
+                      "unknown");
+    TEST_UNKNOWN_NAME(RBRGen4DeploymentStatus_name,
+                      RBRGEN4_DEPLOYMENT_STATUS_COUNT,
+                      RBRGEN4_UNKNOWN_DEPLOYMENT_STATUS,
+                      "unknown");
+    TEST_UNKNOWN_NAME(RBRGen4DeploymentGate_name,
+                      RBRGEN4_DEPLOYMENT_GATE_COUNT,
+                      RBRGEN4_UNKNOWN_DEPLOYMENT_GATE,
+                      "unknown");
+    TEST_UNKNOWN_NAME(RBRGen4InstrumentState_name,
+                      RBRGEN4_INSTRUMENT_STATE_COUNT,
+                      RBRGEN4_UNKNOWN_INSTRUMENT_STATE,
+                      "unknown");
+    TEST_UNKNOWN_NAME(RBRGen4PowerSource_name,
+                      RBRGEN4_POWER_SOURCE_COUNT,
+                      RBRGEN4_UNKNOWN_POWER_SOURCE,
+                      "unknown");
+    TEST_UNKNOWN_NAME(RBRGen4InternalBatteryType_name,
+                      RBRGEN4_INTERNAL_BATTERY_COUNT,
+                      RBRGEN4_UNKNOWN_INTERNAL_BATTERY,
+                      "unknown");
+    TEST_UNKNOWN_NAME(RBRGen4InternalBatteryType_displayName,
+                      RBRGEN4_INTERNAL_BATTERY_COUNT,
+                      RBRGEN4_UNKNOWN_INTERNAL_BATTERY,
+                      "unknown");
+    TEST_UNKNOWN_NAME(RBRGen4ExternalBatteryType_name,
+                      RBRGEN4_EXTERNAL_BATTERY_COUNT,
+                      RBRGEN4_UNKNOWN_EXTERNAL_BATTERY,
+                      "unknown");
+    TEST_UNKNOWN_NAME(RBRGen4ExternalBatteryType_displayName,
+                      RBRGEN4_EXTERNAL_BATTERY_COUNT,
+                      RBRGEN4_UNKNOWN_EXTERNAL_BATTERY,
+                      "unknown");
+    TEST_UNKNOWN_NAME(RBRGen4StorageAccess_name,
+                      RBRGEN4_STORAGE_ACCESS_COUNT,
+                      RBRGEN4_UNKNOWN_STORAGE_ACCESS,
+                      "unknown");
+    TEST_UNKNOWN_NAME(RBRGen4DatasetStatus_name,
+                      RBRGEN4_DATASET_STATUS_COUNT,
+                      RBRGEN4_UNKNOWN_DATASET_STATUS,
+                      "unknown");
+    TEST_UNKNOWN_NAME(RBRGen4DownloadDataUnit_name,
+                      RBRGEN4_DOWNLOAD_DATA_UNIT_COUNT,
+                      RBRGEN4_UNKNOWN_DOWNLOAD_DATA_UNIT,
+                      "unknown");
+    TEST_UNKNOWN_NAME(RBRGen4DownloadEventsUnit_name,
+                      RBRGEN4_DOWNLOAD_EVENTS_UNIT_COUNT,
+                      RBRGEN4_UNKNOWN_DOWNLOAD_EVENTS_UNIT,
+                      "unknown");
+
+    return true;
+}
+
+typedef struct HardwareErrorNameTest {
+    int32_t code;
+    const char *name;
+} HardwareErrorNameTest;
+
+/*
+ * The codes the library knew before API 3.2 keep their names, and a code it
+ * does not know, or a value which is no code, is reported as unknown. The
+ * table pairs numbers with names as they were, independently of the library's
+ * own table, so that a code paired with the wrong name there fails here.
+ */
+TEST_LOGGER4(hardwareErrorNameLookup)
+{
+    HardwareErrorNameTest tests[] = {
+        {.code = 0, .name = "none"},
+        {.code = 101, .name = "command parser busy"},
+        {.code = 102, .name = "invalid command"},
+        {.code = 104, .name = "feature not yet implemented"},
+        {.code = 105, .name = "command prohibited while logging"},
+        {.code = 106, .name = "command prohibited during polling persistence window"},
+        {.code = 107, .name = "expected argument missing"},
+        {.code = 108, .name = "invalid argument to command"},
+        {.code = 109, .name = "feature not available"},
+        {.code = 110, .name = "buffer full"},
+        {.code = 111, .name = "command failed"},
+        {.code = 114, .name = "feature not supported by hardware"},
+        {.code = 115, .name = "syntax error"},
+        {.code = 116, .name = "parse error"},
+        {.code = 117, .name = "unknown qualifier"},
+        {.code = 118, .name = "invalid qualifier"},
+        {.code = 119, .name = "missing qualifier"},
+        {.code = 120, .name = "label is already in use"},
+        {.code = 121, .name = "no qualified objects"},
+        {.code = 122, .name = "value is too long"},
+        {.code = 123, .name = "value is a keyword and cannot be used as a value"},
+        {.code = 124, .name = "value cannot be set multiple times"},
+        {.code = 125, .name = "parameter is read only"},
+        {.code = 126, .name = "arguments result in ambiguous command"},
+        {.code = 127, .name = "no value has been set"},
+        {.code = 129, .name = "no more entries allowed in list"},
+        {.code = 130, .name = "label is a keyword and cannot be used as a label"},
+        {.code = 131, .name = "illegal character in label"},
+        {.code = 301, .name = "memory erase not completed"},
+        {.code = 302, .name = "download tracking failed, specify all parameters"},
+        {.code = 303, .name = "storage access must be set to 'instrument' prior to being used"},
+        {.code = 304, .name = "dataset not found"},
+        {.code = 305, .name = "storage access already at selected location"},
+        {.code = 306, .name = "eeprom memory error"},
+        {.code = 307, .name = "storage media error"},
+        {.code = 401, .name = "estimated memory usage exceeds capacity"},
+        {.code = 402, .name = "memory not empty, erase first"},
+        {.code = 403, .name = "end time must be after start time"},
+        {.code = 404, .name = "end time must be after current time"},
+        {.code = 405, .name = "failed to enable for logging"},
+        {.code = 408, .name = "instrument was already enabled"},
+        {.code = 410, .name = "no sampling channels active"},
+        {.code = 411, .name = "period not valid for selected mode"},
+        {.code = 412, .name = "burst parameters inconsistent"},
+        {.code = 413, .name = "period too short for serial streaming"},
+        {.code = 414, .name = "thresholding interval not valid"},
+        {.code = 415, .name = "more than one gating condition is enabled"},
+        {.code = 416, .name = "wrong regimes setting"},
+        {.code = 417, .name = "no gating allowed with regimes mode"},
+        {.code = 418, .name = "cast detection needs a pressure/depth channel"},
+        {.code = 419, .name = "calibration coefficients are missing"},
+        {.code = 420, .name = "required channel is turned off"},
+        {.code = 421, .name = "ddsampling mode needs pressure channel"},
+        {.code = 423, .name = "wrong ddsampling settings"},
+        {.code = 429, .name = "unable to estimate memory usage"},
+        {.code = 430, .name = "empty schedule list in configuration"},
+        {.code = 431, .name = "dataset limit reached, delete dataset(s) to make space"},
+        {.code = 433, .name = "no start time specified for gating by time"},
+        {.code = 434, .name = "starttime accessible only if gating by time"},
+        {.code = 435, .name = "instrument state is already disabled"},
+        {.code = 436, .name = "instrument was already enabled with different settings"},
+        {.code = 437, .name = "invalid argument, data storage is not available"},
+        {.code = 438, .name = "channels on sensor split across schedules"},
+        {.code = 439, .name = "no sampling groups active in schedule"},
+        {.code = 440, .name = "incompatible periods for schedules with common channels"},
+        {.code = 441, .name = "config has too many channels/sensors for given sampling rate(s)"},
+        {.code = 442, .name = "config streaming too much data for current baud rate"},
+        {.code = 443, .name = "channel is misconfigured"},
+        {.code = 444, .name = "period too short for channel"},
+        {.code = 501, .name = "item is not configured"},
+        {.code = 505, .name = "no channels configured"},
+        {.code = 508, .name = "sensor has no root channels"},
+        {.code = 509, .name = "channel does not belong to a peripheral"},
+        {.code = 601, .name = "no calibration for channel"},
+        {.code = 701, .name = "device error"},
+        {.code = 702, .name = "no devices configured"},
+        {.code = 703, .name = "device schedule inconsistent"},
+        {.code = 704, .name = "device is not enabled"},
+        {.code = 705, .name = "multiple operations not supported"},
+        {.code = 706, .name = "discovery incomplete"},
+        {.code = 707, .name = "unsupported instrument"},
+        {.code = 708, .name = "unsupported firmware version"},
+        {.code = 709, .name = "failed to initialize peripheral"},
+        {.code = 710, .name = "peripheral does not support passthrough"},
+        {.code = 711, .name = "leaving passthrough"},
+        /* API 3.2 has no ERR-455. */
+        {.code = 455, .name = "unknown hardware error"},
+        {.code = 999, .name = "unknown hardware error"},
+        {.code = -1, .name = "unknown hardware error"},
+        {0},
+    };
+
+    for (int i = 0; tests[i].name != NULL; i++) {
+        TEST_ASSERT_STR_EQ(tests[i].name,
+                           RBRGen4HardwareError_name((RBRGen4HardwareError) tests[i].code));
+    }
 
     return true;
 }
@@ -971,7 +1420,6 @@ static bool test_outputformat(RBRGen4OutputFormat *expected, RBRGen4OutputFormat
     TEST_ASSERT_EQ(expected->scheduleLabel, actual->scheduleLabel, "%d");
     TEST_ASSERT_EQ(expected->dateTime, actual->dateTime, "%d");
     TEST_ASSERT_EQ(expected->crc, actual->crc, "%d");
-    TEST_ASSERT_ENUM_EQ(expected->dataType, actual->dataType, RBRGen4DataType);
 
     return true;
 }
@@ -979,41 +1427,39 @@ static bool test_outputformat(RBRGen4OutputFormat *expected, RBRGen4OutputFormat
 TEST_LOGGER4(outputformat)
 {
     OutputFormatTest tests[] = {
-        /* The format an L4 reports out of the box. */
+        /* The defaults API 3.2 gives. */
         {
             .response = "instrument outputformat sn=off schedulelabel=on datetime=on "
-                        "crc=off datatype=float32" RESPONSE_TERMINATOR,
+                        "crc=off" RESPONSE_TERMINATOR,
             .expected =
                 {
                     .sn = false,
                     .scheduleLabel = true,
                     .dateTime = true,
                     .crc = false,
-                    .dataType = RBRGEN4_DATA_TYPE_FLOAT32,
                 },
         },
         {
             .response = "instrument outputformat sn=on schedulelabel=on datetime=off "
-                        "crc=on datatype=float64" RESPONSE_TERMINATOR,
+                        "crc=on" RESPONSE_TERMINATOR,
             .expected =
                 {
                     .sn = true,
                     .scheduleLabel = true,
                     .dateTime = false,
                     .crc = true,
-                    .dataType = RBRGEN4_DATA_TYPE_FLOAT64,
                 },
         },
+        /* `datetimeformat`, reported while unlocked, is not modelled. */
         {
-            .response = "instrument outputformat sn=off schedulelabel=off datetime=off "
-                        "crc=off datatype=calfloat64" RESPONSE_TERMINATOR,
+            .response = "instrument outputformat sn=off schedulelabel=off datetime=on "
+                        "datetimeformat=standard crc=off" RESPONSE_TERMINATOR,
             .expected =
                 {
                     .sn = false,
                     .scheduleLabel = false,
-                    .dateTime = false,
+                    .dateTime = true,
                     .crc = false,
-                    .dataType = RBRGEN4_DATA_TYPE_CALFLOAT64,
                 },
         },
         {0},
@@ -1045,18 +1491,17 @@ TEST_LOGGER4(outputformat_set)
         .scheduleLabel = true,
         .dateTime = true,
         .crc = false,
-        .dataType = RBRGEN4_DATA_TYPE_FLOAT32,
     };
 
     /* Every parameter of the command is sent. */
     TestIOBuffers_init(buffers,
                        "instrument outputformat sn=off schedulelabel=on "
-                       "datetime=on crc=off datatype=float32" RESPONSE_TERMINATOR,
+                       "datetime=on crc=off" RESPONSE_TERMINATOR,
                        0);
     RBRGen4Error err = RBRGen4_setOutputFormat(conn, &outputformat);
     TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
     TEST_ASSERT_STR_EQ("instrument outputformat sn=off schedulelabel=on "
-                       "datetime=on crc=off datatype=float32" COMMAND_TERMINATOR,
+                       "datetime=on crc=off" COMMAND_TERMINATOR,
                        buffers->writeBuffer);
     if (!test_outputformat(&outputformat, &conn->outputFormat)) {
         return false;
@@ -1067,24 +1512,16 @@ TEST_LOGGER4(outputformat_set)
     modified.crc = true;
     TestIOBuffers_init(buffers,
                        "instrument outputformat sn=off schedulelabel=on "
-                       "datetime=on crc=on datatype=float32" RESPONSE_TERMINATOR,
+                       "datetime=on crc=on" RESPONSE_TERMINATOR,
                        0);
     err = RBRGen4_setOutputFormat(conn, &modified);
     TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
     TEST_ASSERT_STR_EQ("instrument outputformat sn=off schedulelabel=on "
-                       "datetime=on crc=on datatype=float32" COMMAND_TERMINATOR,
+                       "datetime=on crc=on" COMMAND_TERMINATOR,
                        buffers->writeBuffer);
     if (!test_outputformat(&modified, &conn->outputFormat)) {
         return false;
     }
-
-    /* A datatype which is not a real value is not sent. */
-    RBRGen4OutputFormat unreported = modified;
-    unreported.dataType = RBRGEN4_UNKNOWN_DATA_TYPE;
-    TestIOBuffers_init(buffers, "", 0);
-    err = RBRGen4_setOutputFormat(conn, &unreported);
-    TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
-    TEST_ASSERT_STR_EQ("", buffers->writeBuffer);
 
     /* A value the instrument rejects must not update the cached format. */
     RBRGen4OutputFormat rejected = modified;

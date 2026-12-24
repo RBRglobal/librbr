@@ -10,7 +10,9 @@
  * \brief Tests for instrument realtime data commands.
  */
 
-/* Required for memset. */
+/* Required for INFINITY, NAN, isnan. */
+#include <math.h>
+/* Required for memcpy, memset. */
 #include <string.h>
 
 #include "tests.h"
@@ -33,21 +35,35 @@ typedef struct PollTest {
 #define OUTPUTFORMAT_DEFAULT {.sn = false, .scheduleLabel = false, .dateTime = true, .crc = false}
 
 /**
- * \brief Fill \a list with the pipe-separated labels of \a labels.
+ * \brief Fill a list's \a entries, \a size of \a entrySize bytes, with the
+ * pipe-separated values of \a values, and set \a len to their number.
  *
  * Lets a PollTest spell its list the way the command does.
  */
+static void PollTest_list(const char *values, char *entries, size_t entrySize, int32_t size,
+                          int32_t *len)
+{
+    *len = 0;
+    while (*values != '\0' && *len < size) {
+        const char *separator = strchr(values, '|');
+        size_t length = separator != NULL ? (size_t) (separator - values) : strlen(values);
+        snprintf(entries + (size_t) *len * entrySize, entrySize, "%.*s", (int) length, values);
+        ++*len;
+        values += separator != NULL ? length + 1 : length;
+    }
+}
+
+/** \brief Fill \a list with the pipe-separated labels of \a labels. */
 static void PollTest_labelList(const char *labels, RBRGen4LabelList *list)
 {
-    list->len = 0;
-    while (*labels != '\0' && list->len < list->size) {
-        const char *separator = strchr(labels, '|');
-        size_t length = separator != NULL ? (size_t) (separator - labels) : strlen(labels);
-        snprintf(
-            list->labels[list->len], sizeof(list->labels[list->len]), "%.*s", (int) length, labels);
-        list->len++;
-        labels += separator != NULL ? length + 1 : length;
-    }
+    PollTest_list(labels, (char *) list->labels, sizeof(*list->labels), list->size, &list->len);
+}
+
+/** \brief Fill \a list with the pipe-separated channels of \a channels. */
+static void PollTest_channelList(const char *channels, RBRGen4ChannelReferenceList *list)
+{
+    PollTest_list(
+        channels, (char *) list->references, sizeof(*list->references), list->size, &list->len);
 }
 
 TEST_LOGGER4(poll)
@@ -105,6 +121,23 @@ TEST_LOGGER4(poll)
             .expected =
                 {
                     .timestamp = 12345LL,
+                    .channelCount = 2,
+                    .readings = (double[]) {12.5364470, 9.91695000},
+                },
+            .expectedStreamed = {0},
+        },
+        /* The count is decimal, whatever it starts with. */
+        {
+            .channelList = NULL,
+            .groupList = NULL,
+            .requireLabel = false,
+            .expectedCommand = "poll" COMMAND_TERMINATOR,
+            .response = "0100 12.5364470e+000 9.91695000e+000" RESPONSE_TERMINATOR,
+            .outputFormat = OUTPUTFORMAT_DEFAULT,
+            .expectedError = RBRGEN4_SUCCESS,
+            .expected =
+                {
+                    .timestamp = 100LL,
                     .channelCount = 2,
                     .readings = (double[]) {12.5364470, 9.91695000},
                 },
@@ -179,6 +212,86 @@ TEST_LOGGER4(poll)
                     .channelCount = 3,
                     .readings = (double[]) {18.1745130, 12.7052970, 2.69308210},
                 },
+            .expectedStreamed = {0},
+        },
+        /* While the instrument is powered from USB alone, a float channel on a
+         * high-power port polls as Error-28 (port not powered), and the other
+         * channels are sampled as usual. */
+        {
+            .channelList = NULL,
+            .groupList = NULL,
+            .requireLabel = false,
+            .expectedCommand = "poll" COMMAND_TERMINATOR,
+            .response =
+                "2024-10-21 11:50:49.000 18.1745130 Error-28 2.69308210" RESPONSE_TERMINATOR,
+            .outputFormat = OUTPUTFORMAT_DEFAULT,
+            .expectedError = RBRGEN4_SUCCESS,
+            .expected =
+                {
+                    .timestamp = 1729511449000LL,
+                    .channelCount = 3,
+                    .readings =
+                        (double[]) {
+                            18.1745130,
+                            RBRGen4Reading_setError(RBRGEN4_READING_ERROR_POWER_PORT_NOT_POWERED),
+                            2.69308210,
+                        },
+                },
+            .expectedStreamed = {0},
+        },
+        /*
+         * The library reads every value as a number. A bytes128 channel's
+         * value (hexadecimal digits, or `%` when empty) which is not one
+         * refuses the whole line as a sample, rather than reading as its
+         * leading digits: `0A4F` would otherwise read as 0. The library then
+         * keeps waiting; here the read buffer runs dry first, and on a link
+         * the poll times out. A known limit: a value made only of decimal
+         * digits, or of digits around one `E` (`1234`, `1E05`), cannot be
+         * told from a number without the channel's datatype, and reads as
+         * that number.
+         */
+        {
+            .channelList = NULL,
+            .groupList = NULL,
+            .requireLabel = false,
+            .expectedCommand = "poll" COMMAND_TERMINATOR,
+            .response = "2024-10-21 11:50:49.000 18.1745130 0A4F -17" RESPONSE_TERMINATOR,
+            .outputFormat = OUTPUTFORMAT_DEFAULT,
+            .expectedError = RBRGEN4_CALLBACK_ERROR,
+            .expected = {0},
+            .expectedStreamed = {0},
+        },
+        {
+            .channelList = NULL,
+            .groupList = NULL,
+            .requireLabel = false,
+            .expectedCommand = "poll" COMMAND_TERMINATOR,
+            .response = "2024-10-21 11:50:49.000 18.1745130 4F00 -17" RESPONSE_TERMINATOR,
+            .outputFormat = OUTPUTFORMAT_DEFAULT,
+            .expectedError = RBRGEN4_CALLBACK_ERROR,
+            .expected = {0},
+            .expectedStreamed = {0},
+        },
+        {
+            .channelList = NULL,
+            .groupList = NULL,
+            .requireLabel = false,
+            .expectedCommand = "poll" COMMAND_TERMINATOR,
+            .response = "2024-10-21 11:50:49.000 18.1745130 1E5F -17" RESPONSE_TERMINATOR,
+            .outputFormat = OUTPUTFORMAT_DEFAULT,
+            .expectedError = RBRGEN4_CALLBACK_ERROR,
+            .expected = {0},
+            .expectedStreamed = {0},
+        },
+        {
+            .channelList = NULL,
+            .groupList = NULL,
+            .requireLabel = false,
+            .expectedCommand = "poll" COMMAND_TERMINATOR,
+            .response = "2024-10-21 11:50:49.000 18.1745130 % -17" RESPONSE_TERMINATOR,
+            .outputFormat = OUTPUTFORMAT_DEFAULT,
+            .expectedError = RBRGEN4_CALLBACK_ERROR,
+            .expected = {0},
             .expectedStreamed = {0},
         },
         /* Polled samples carry the “polling” schedule label when enabled. */
@@ -500,7 +613,6 @@ TEST_LOGGER4(poll)
                     .scheduleLabel = true,
                     .dateTime = true,
                     .crc = true,
-                    .dataType = RBRGEN4_DATA_TYPE_FLOAT64,
                 },
             .expectedError = RBRGEN4_SUCCESS,
             .expected =
@@ -637,9 +749,10 @@ TEST_LOGGER4(poll)
         TestIOBuffers_init(buffers, tests[i].response, 0);
         conn->outputFormat = tests[i].outputFormat;
         RBRGEN4_LABEL_LIST_DECL(list, TESTS_CHANNEL_MAX);
+        RBRGEN4_CHANNEL_REFERENCE_LIST_DECL(channelList, TESTS_CHANNEL_MAX);
         if (tests[i].channelList != NULL) {
-            PollTest_labelList(tests[i].channelList, &list);
-            err = RBRGen4_pollChannels(conn, tests[i].requireLabel, &list, &actual);
+            PollTest_channelList(tests[i].channelList, &channelList);
+            err = RBRGen4_pollChannels(conn, tests[i].requireLabel, &channelList, &actual);
         } else if (tests[i].groupList != NULL) {
             PollTest_labelList(tests[i].groupList, &list);
             err = RBRGen4_pollGroups(conn, tests[i].requireLabel, &list, &actual);
@@ -685,16 +798,38 @@ TEST_LOGGER4(poll)
         }
     }
 
-    /* A label list too long to send is refused before the command. */
-    RBRGEN4_LABEL_LIST_DECL(longList, TESTS_CHANNEL_MAX);
+    /* A channel list too long to send is refused before the command. */
+    RBRGEN4_CHANNEL_REFERENCE_LIST_DECL(longList, TESTS_CHANNEL_MAX);
     for (longList.len = 0; longList.len < longList.size; longList.len++) {
-        memset(longList.labels[longList.len], 'a', RBRGEN4_LABEL_NAME_MAX);
-        longList.labels[longList.len][RBRGEN4_LABEL_NAME_MAX] = '\0';
+        memset(longList.references[longList.len], 'a', RBRGEN4_LABEL_NAME_MAX);
+        longList.references[longList.len][RBRGEN4_LABEL_NAME_MAX] = '\0';
     }
     TestIOBuffers_init(buffers, "", 0);
     err = RBRGen4_pollChannels(conn, false, &longList, &actual);
     TEST_ASSERT_ENUM_EQ(RBRGEN4_COMMAND_TOO_LONG, err, RBRGen4Error);
     TEST_ASSERT_STR_EQ("", buffers->writeBuffer);
+
+    return true;
+}
+
+/* A poll sends no window parameters (`period`, `window`, `windowsize`), an
+ * aggregate channel included. A refusal is a hardware error carrying the
+ * instrument's code. */
+TEST_LOGGER4(pollAggregateChannel)
+{
+    RBRGEN4_SAMPLE_DECL(actual, TESTS_CHANNEL_MAX);
+    RBRGEN4_CHANNEL_REFERENCE_LIST_DECL(channelList, 1);
+    PollTest_channelList("mean_f32(pressure_00)", &channelList);
+
+    conn->outputFormat = (RBRGen4OutputFormat) OUTPUTFORMAT_DEFAULT;
+    TestIOBuffers_init(buffers, "ERR-104 feature not yet implemented" RESPONSE_TERMINATOR, 0);
+    RBRGen4Error err = RBRGen4_pollChannels(conn, false, &channelList, &actual);
+    TEST_ASSERT_STR_EQ("poll channellist=mean_f32(pressure_00)" COMMAND_TERMINATOR,
+                       buffers->writeBuffer);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_HARDWARE_ERROR, err, RBRGen4Error);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_HARDWARE_ERROR_FEATURE_NOT_YET_IMPLEMENTED,
+                        RBRGen4_getLastHardwareError(conn),
+                        RBRGen4HardwareError);
 
     return true;
 }
@@ -761,8 +896,8 @@ TEST_LOGGER4(pollTimeout)
                        "sch_asc_pts 9.84050000e+000 12.5362918e+000" RESPONSE_TERMINATOR,
                        0);
 
-    RBRGEN4_LABEL_LIST_DECL(channelList, 1);
-    PollTest_labelList("pressure_00", &channelList);
+    RBRGEN4_CHANNEL_REFERENCE_LIST_DECL(channelList, 1);
+    PollTest_channelList("pressure_00", &channelList);
     err = RBRGen4_pollChannels(conn, true, &channelList, &actual);
 
     conn->environment.time = savedTime;
@@ -773,6 +908,35 @@ TEST_LOGGER4(pollTimeout)
     /* At least one streamed sample must have been forwarded before the
      * timeout fired. */
     TEST_ASSERT_EQ(2, buffers->streamSample.channelCount, "%" PRIi32);
+
+    return true;
+}
+
+/* A line with a bytes128 value between two numeric ones is refused as a
+ * sample rather than read with a silent 0 in its place, so the poll waits
+ * for its sample and times out. */
+TEST_LOGGER4(pollTimesOutOnByteValue)
+{
+    RBRGEN4_SAMPLE_DECL(actual, TESTS_CHANNEL_MAX);
+    RBRGen4TimeCallback savedTime = conn->environment.time;
+    RBRGen4DateTime savedPollTimeout = conn->pollTimeout;
+
+    pollTimeoutClock = 0;
+    conn->environment.time = pollTimeoutTime;
+    conn->pollTimeout = 10000;
+    conn->outputFormat = (RBRGen4OutputFormat) OUTPUTFORMAT_DEFAULT;
+    TestIOBuffers_init(
+        buffers, "2024-10-21 11:50:49.000 18.1745130 0A4F -17" RESPONSE_TERMINATOR, 0);
+    buffers->idleReads = 100;
+
+    RBRGen4Error err = RBRGen4_poll(conn, false, &actual);
+
+    conn->environment.time = savedTime;
+    conn->pollTimeout = savedPollTimeout;
+
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_TIMEOUT, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("poll" COMMAND_TERMINATOR, buffers->writeBuffer);
+    TEST_ASSERT_EQ(buffers->readBufferSize, buffers->readBufferPos, "%" PRIi32);
 
     return true;
 }
@@ -896,7 +1060,6 @@ TEST_LOGGER4(readSample)
                     .scheduleLabel = false,
                     .dateTime = false,
                     .crc = false,
-                    .dataType = RBRGEN4_DATA_TYPE_FLOAT64,
                 },
             .response =
                 "RBR 999999 9.84050000000000e+000 12.5362917963016e+000" RESPONSE_TERMINATOR,
@@ -985,22 +1148,380 @@ TEST_LOGGER4(readSampleBadCrc)
     return true;
 }
 
-/* The caller sizes the readings storage, so a sample with more readings than
- * it holds keeps the first ones and flags the rest as dropped. */
-TEST_LOGGER4(pollReadingsTruncated)
+/* With `crc=on`, every sample line ends with its CRC: a line without one is
+ * cut short or not a sample, so it is dropped as one with a wrong CRC is, and
+ * the sample behind it is taken. */
+TEST_LOGGER4(sampleWithoutCrc)
+{
+    RBRGEN4_SAMPLE_DECL(actual, TESTS_CHANNEL_MAX);
+
+    conn->outputFormat =
+        (RBRGen4OutputFormat) {.sn = false, .scheduleLabel = true, .dateTime = false, .crc = true};
+    const char *response = "sch_asc_pts 9.83676000e+000 12.5361556e+000" RESPONSE_TERMINATOR
+                           "sch_asc_pts 9.83676000e+000" RESPONSE_TERMINATOR
+                           "sch_asc_pts 9.83676000e+000 12.5361556e+000 0xC4EC" RESPONSE_TERMINATOR;
+
+    TestIOBuffers_init(buffers, response, 0);
+    RBRGen4Error err = RBRGen4_poll(conn, false, &actual);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_EQ(buffers->readBufferSize, buffers->readBufferPos, "%" PRIi32);
+    TEST_ASSERT_EQ(conn->responseBufferLength, conn->lastResponseLength, "%" PRIi32);
+    TEST_ASSERT_EQ(2, actual.channelCount, "%" PRIi32);
+
+    TestIOBuffers_init(buffers, response, 0);
+    err = RBRGen4_readSample(conn);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_EQ(conn->responseBufferLength, conn->lastResponseLength, "%" PRIi32);
+    TEST_ASSERT_EQ(2, buffers->deliveredSample.channelCount, "%" PRIi32);
+
+    return true;
+}
+
+/* Busy indicator lines, a period alone, can come before the polled sample; a
+ * sample streamed meanwhile reaches the callback and the lines around it are
+ * skipped. */
+TEST_LOGGER4(pollStreamedSampleBetweenBusyIndicators)
 {
     RBRGen4Error err;
-    RBRGEN4_SAMPLE_DECL(actual, 1);
+    RBRGEN4_SAMPLE_DECL(actual, TESTS_CHANNEL_MAX);
 
-    conn->outputFormat = (RBRGen4OutputFormat) OUTPUTFORMAT_DEFAULT;
-    TestIOBuffers_init(
-        buffers, "2024-03-10 07:01:06.000 12.5364470e+000 9.91695000e+000" RESPONSE_TERMINATOR, 0);
-    err = RBRGen4_poll(conn, false, &actual);
+    conn->outputFormat =
+        (RBRGen4OutputFormat) {.sn = false, .scheduleLabel = true, .dateTime = true, .crc = false};
+    TestIOBuffers_init(buffers,
+                       "." RESPONSE_TERMINATOR
+                       "sch_fast_CTD 2024-06-10 11:24:14.125 38.6671142e+000 22.0217124e+000 "
+                       "1.95962418e+003" RESPONSE_TERMINATOR "." RESPONSE_TERMINATOR
+                       "." RESPONSE_TERMINATOR
+                       "polling 2024-10-21 11:53:58.000 12.7035490 2.69152730" RESPONSE_TERMINATOR,
+                       0);
+
+    RBRGEN4_LABEL_LIST_DECL(groupList, 1);
+    PollTest_labelList("g_depth", &groupList);
+    err = RBRGen4_pollGroups(conn, true, &groupList, &actual);
     TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
-    TEST_ASSERT_EQ(1, actual.channelCount, "%" PRIi32);
-    TEST_ASSERT_EQ(true, actual.readingsDropped, "%d");
-    TEST_ASSERT_EQ(1, actual.size, "%" PRIi32);
-    TEST_ASSERT_EQ(12.5364470, actual.readings[0], "%lf");
+    TEST_ASSERT_STR_EQ("poll grouplist=g_depth" COMMAND_TERMINATOR, buffers->writeBuffer);
+    TEST_ASSERT_STR_EQ("polling", actual.scheduleLabel);
+    TEST_ASSERT_EQ((RBRGen4DateTime) 1729511638000LL, actual.timestamp, "%" PRIi64);
+    TEST_ASSERT_EQ(2, actual.channelCount, "%" PRIi32);
+    TEST_ASSERT_EQ(12.7035490, actual.readings[0], "%lf");
+    TEST_ASSERT_EQ(2.69152730, actual.readings[1], "%lf");
+
+    TEST_ASSERT_STR_EQ("sch_fast_CTD", buffers->deliveredSample.scheduleLabel);
+    TEST_ASSERT_EQ(
+        (RBRGen4DateTime) 1718018654125LL, buffers->deliveredSample.timestamp, "%" PRIi64);
+    TEST_ASSERT_EQ(3, buffers->deliveredSample.channelCount, "%" PRIi32);
+    TEST_ASSERT_EQ(38.6671142, buffers->deliveredSample.readings[0], "%lf");
+    TEST_ASSERT_EQ(22.0217124, buffers->deliveredSample.readings[1], "%lf");
+    TEST_ASSERT_EQ(1959.62418, buffers->deliveredSample.readings[2], "%lf");
+
+    return true;
+}
+
+/* Each reading error code is carried by its error reading, the codes API 3.2
+ * adds included. */
+TEST_LOGGER4(readSampleReadingErrors)
+{
+    const RBRGen4ReadingError expected[] = {
+        RBRGEN4_READING_ERROR_SENSOR_OPH_REFERENCE_SIGNAL_TOO_HIGH,
+        RBRGEN4_READING_ERROR_BUS_FE_MODULE_ADDRESS_NOT_FOUND,
+        RBRGEN4_READING_ERROR_SAMPLE_REQUESTED_CHANNEL_NOT_READY,
+        RBRGEN4_READING_ERROR_DATA_DERIVED_CHANNEL_IN_RAW_MODE,
+        RBRGEN4_READING_ERROR_POWER_PORT_NOT_POWERED,
+    };
+
+    conn->outputFormat =
+        (RBRGen4OutputFormat) {.sn = false, .scheduleLabel = true, .dateTime = true, .crc = false};
+    TestIOBuffers_init(buffers,
+                       "sch_fast_CTD 2024-06-10 11:24:14.125 Error-24 Error-25 Error-26 Error-27 "
+                       "Error-28" RESPONSE_TERMINATOR,
+                       0);
+
+    RBRGen4Error err = RBRGen4_readSample(conn);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_EQ(5, buffers->streamSample.channelCount, "%" PRIi32);
+    for (int32_t channel = 0; channel < buffers->streamSample.channelCount; ++channel) {
+        TEST_ASSERT_EQ(24 + channel, (int32_t) expected[channel], "%" PRIi32);
+        TEST_ASSERT(RBRGen4Reading_isError(buffers->streamSample.readings[channel]));
+        TEST_ASSERT_EQ(expected[channel],
+                       RBRGen4Reading_getError(buffers->streamSample.readings[channel]),
+                       "%d");
+    }
+
+    return true;
+}
+
+/** \brief The double with the given bits, as read from downloaded data. */
+static double readingFromBits(uint64_t bits)
+{
+    double reading;
+    memcpy(&reading, &bits, sizeof(reading));
+    return reading;
+}
+
+/** \brief The bits of a double. */
+static uint64_t readingBits(double reading)
+{
+    uint64_t bits;
+    memcpy(&bits, &reading, sizeof(bits));
+    return bits;
+}
+
+/* An error reading has the instrument's own encoding, a negative NaN whose
+ * payload is the code, so that the
+ * same functions read the errors of samples and of downloaded data, float64
+ * and float32. */
+TEST_LOGGER4(readingErrorEncoding)
+{
+    (void) conn;
+    (void) buffers;
+
+    for (int32_t code = 0; code < RBRGEN4_READING_ERROR_COUNT; ++code) {
+        double reading = RBRGen4Reading_setError((RBRGen4ReadingError) code);
+        TEST_ASSERT(isnan(reading));
+        TEST_ASSERT(RBRGen4Reading_isError(reading));
+        TEST_ASSERT_EQ(code, (int32_t) RBRGen4Reading_getError(reading), "%" PRIi32);
+        TEST_ASSERT_EQ(UINT64_C(0xFFF8000000000000) + ((uint64_t) code << 29),
+                       readingBits(reading),
+                       "%" PRIx64);
+
+        /* The same error in float32, converted by the compiler. */
+        uint32_t stored = UINT32_C(0xFFC00000) + (uint32_t) code;
+        volatile float single;
+        memcpy((void *) &single, &stored, sizeof(single));
+        TEST_ASSERT(RBRGen4Reading_isError((double) single));
+        TEST_ASSERT_EQ(code, (int32_t) RBRGen4Reading_getError((double) single), "%" PRIi32);
+
+        /* An error cast to float keeps its code where the conversion keeps a
+         * NaN's payload, as that of any host the tests run on does. */
+        single = (float) reading;
+        TEST_ASSERT(RBRGen4Reading_isError((double) single));
+        TEST_ASSERT_EQ(code, (int32_t) RBRGen4Reading_getError((double) single), "%" PRIi32);
+    }
+
+    /* The instrument's float64 values. */
+    static const struct {
+        uint64_t bits;
+        int32_t code;
+    } errors[] = {
+        {UINT64_C(0xFFF8000000000000), 0},
+        {UINT64_C(0xFFF8000020000000), 1},
+        {UINT64_C(0xFFF8000160000000), 11},
+        {UINT64_C(0xFFF8000200000000), 16},
+        {UINT64_C(0xFFF8000380000000), 28},
+        /* The quiet bit does not identify an error. */
+        {UINT64_C(0xFFF0000160000000), 11},
+        /* One this library does not name keeps its number, as far as the enum
+         * holds it. */
+        {UINT64_C(0xFFF8000800000000), 64},
+        {UINT64_C(0xFFF8002160000000), RBRGEN4_UNKNOWN_READING_ERROR},
+    };
+    for (size_t i = 0; i < sizeof(errors) / sizeof(errors[0]); ++i) {
+        double reading = readingFromBits(errors[i].bits);
+        TEST_ASSERT(RBRGen4Reading_isError(reading));
+        TEST_ASSERT_EQ(errors[i].code, (int32_t) RBRGen4Reading_getError(reading), "%" PRIi32);
+    }
+
+    return true;
+}
+
+/* A plain NaN, which is positive, is a reading like any other, and so is an
+ * infinity or a negative number. */
+TEST_LOGGER4(readingWithoutError)
+{
+    const double readings[] = {
+        (double) NAN,
+        readingFromBits(UINT64_C(0x7FF8000000000000)),
+        readingFromBits(UINT64_C(0x7FF8000160000000)),
+        (double) INFINITY,
+        -(double) INFINITY,
+        0.0,
+        -0.0,
+        -1.5,
+    };
+    for (size_t i = 0; i < sizeof(readings) / sizeof(readings[0]); ++i) {
+        TEST_ASSERT(!RBRGen4Reading_isError(readings[i]));
+        TEST_ASSERT_EQ(0, (int32_t) RBRGen4Reading_getError(readings[i]), "%" PRIi32);
+    }
+
+    conn->outputFormat =
+        (RBRGen4OutputFormat) {.sn = false, .scheduleLabel = true, .dateTime = false, .crc = false};
+    TestIOBuffers_init(buffers, "sch_a nan -inf Error-00 Error-11" RESPONSE_TERMINATOR, 0);
+    RBRGen4Error err = RBRGen4_readSample(conn);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_EQ(4, buffers->streamSample.channelCount, "%" PRIi32);
+    TEST_ASSERT(isnan(buffers->streamReadings[0]));
+    TEST_ASSERT(!RBRGen4Reading_isError(buffers->streamReadings[0]));
+    TEST_ASSERT(!RBRGen4Reading_isError(buffers->streamReadings[1]));
+    TEST_ASSERT(RBRGen4Reading_isError(buffers->streamReadings[2]));
+    TEST_ASSERT_EQ(0, (int32_t) RBRGen4Reading_getError(buffers->streamReadings[2]), "%" PRIi32);
+    TEST_ASSERT(RBRGen4Reading_isError(buffers->streamReadings[3]));
+    TEST_ASSERT_EQ(11, (int32_t) RBRGen4Reading_getError(buffers->streamReadings[3]), "%" PRIi32);
+
+    return true;
+}
+
+/* A streamed sample read after busy indicator lines is delivered. */
+TEST_LOGGER4(readSampleAfterBusyIndicators)
+{
+    conn->outputFormat =
+        (RBRGen4OutputFormat) {.sn = false, .scheduleLabel = true, .dateTime = true, .crc = false};
+    TestIOBuffers_init(buffers,
+                       "." RESPONSE_TERMINATOR "." RESPONSE_TERMINATOR
+                       "sch_fast_CTD 2024-06-10 11:24:14.125 38.6671142e+000 22.0217124e+000 "
+                       "1.95962418e+003" RESPONSE_TERMINATOR,
+                       0);
+
+    RBRGen4Error err = RBRGen4_readSample(conn);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("", buffers->writeBuffer);
+    TEST_ASSERT_STR_EQ("sch_fast_CTD", buffers->streamSample.scheduleLabel);
+    TEST_ASSERT_EQ(3, buffers->streamSample.channelCount, "%" PRIi32);
+    TEST_ASSERT_EQ(38.6671142, buffers->streamSample.readings[0], "%lf");
+
+    return true;
+}
+
+/* A streamed line with a bytes128 value which is not a number is not
+ * delivered as a sample: the next sample is. */
+TEST_LOGGER4(readSampleSkipsByteValue)
+{
+    conn->outputFormat =
+        (RBRGen4OutputFormat) {.sn = false, .scheduleLabel = true, .dateTime = true, .crc = false};
+    TestIOBuffers_init(buffers,
+                       "sch_a 2024-10-21 11:50:49.000 18.1745130 0A4F -17" RESPONSE_TERMINATOR
+                       "sch_a 2024-10-21 11:50:50.000 18.1745131 -16" RESPONSE_TERMINATOR,
+                       0);
+
+    RBRGen4Error err = RBRGen4_readSample(conn);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_EQ(2, buffers->deliveredSample.channelCount, "%" PRIi32);
+    TEST_ASSERT_EQ(18.1745131, buffers->deliveredSample.readings[0], "%lf");
+    TEST_ASSERT_EQ(-16.0, buffers->deliveredSample.readings[1], "%lf");
+    TEST_ASSERT_EQ(buffers->readBufferSize, buffers->readBufferPos, "%" PRIi32);
+
+    return true;
+}
+
+/* The command timeout bounds the whole wait for a sample: a steady stream of
+ * lines which are not one, here a bytes128 channel's, does not keep the call
+ * waiting one line at a time. */
+TEST_LOGGER4(readSampleTimeout)
+{
+    /* Several response buffers' worth, so that the clock is read long before
+     * the fixture runs dry. */
+    const char *line = "sch_a 2024-10-21 11:50:49.000 18.1745130 0A4F" RESPONSE_TERMINATOR;
+    static char stream[8 * RBRGEN4_RESPONSE_BUFFER_DEFAULT];
+    size_t length = strlen(line);
+    for (size_t at = 0; at + length < sizeof(stream); at += length) {
+        strcpy(stream + at, line);
+    }
+
+    RBRGen4TimeCallback savedTime = conn->environment.time;
+    RBRGen4DateTime savedCommandTimeout = conn->commandTimeout;
+
+    pollTimeoutClock = 0;
+    conn->environment.time = pollTimeoutTime;
+    conn->commandTimeout = 10000;
+    conn->outputFormat =
+        (RBRGen4OutputFormat) {.sn = false, .scheduleLabel = true, .dateTime = true, .crc = false};
+    TestIOBuffers_init(buffers, stream, 0);
+
+    RBRGen4Error err = RBRGen4_readSample(conn);
+
+    conn->environment.time = savedTime;
+    conn->commandTimeout = savedCommandTimeout;
+    RBRGen4_resetResponseBuffer(conn);
+
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_TIMEOUT, err, RBRGen4Error);
+    TEST_ASSERT(buffers->readBufferPos < buffers->readBufferSize);
+
+    return true;
+}
+
+static RBRGen4Error pollEvery(RBRGen4 *conn, RBRGen4Sample *sample)
+{
+    return RBRGen4_poll(conn, true, sample);
+}
+
+static RBRGen4Error pollChannelList(RBRGen4 *conn, RBRGen4Sample *sample)
+{
+    RBRGEN4_CHANNEL_REFERENCE_LIST_DECL(channelList, 2);
+    PollTest_channelList("temperature_00|pressure_00", &channelList);
+    return RBRGen4_pollChannels(conn, true, &channelList, sample);
+}
+
+static RBRGen4Error pollGroupList(RBRGen4 *conn, RBRGen4Sample *sample)
+{
+    const RBRGen4LabelList groupList = {
+        .size = 1,
+        .len = 1,
+        .labels = (RBRGen4Label[]) {"g_1"},
+    };
+    return RBRGen4_pollGroups(conn, true, &groupList, sample);
+}
+
+/* The caller sizes the readings storage, so a sample with more readings than
+ * it holds keeps the first ones, flags the rest as dropped and is reported as
+ * truncated: by each poll, whether the sample is parsed into the caller's
+ * storage or, when that has more room, into the sample callback's. A streamed
+ * sample which is truncated on the way to one which fits is not reported. */
+TEST_LOGGER4(pollReadingsTruncated)
+{
+    RBRGen4Error (*const polls[])(RBRGen4 *, RBRGen4Sample *) = {
+        pollEvery,
+        pollChannelList,
+        pollGroupList,
+    };
+    const int32_t callbackSizes[] = {1, TESTS_CHANNEL_MAX};
+
+    conn->outputFormat =
+        (RBRGen4OutputFormat) {.sn = false, .scheduleLabel = true, .dateTime = true, .crc = false};
+    for (size_t i = 0; i < 2 * sizeof(polls) / sizeof(polls[0]); ++i) {
+        RBRGEN4_SAMPLE_DECL(actual, 1);
+
+        TestIOBuffers_init(buffers,
+                           "polling 2024-03-10 07:01:06.000 12.5364470e+000 "
+                           "9.91695000e+000" RESPONSE_TERMINATOR,
+                           0);
+        buffers->streamSample.size = callbackSizes[i % 2];
+        RBRGen4Error err = polls[i / 2](conn, &actual);
+        TEST_ASSERT_ENUM_EQ(RBRGEN4_TRUNCATED, err, RBRGen4Error);
+        TEST_ASSERT_EQ(1, actual.channelCount, "%" PRIi32);
+        TEST_ASSERT_EQ(true, actual.readingsDropped, "%d");
+        TEST_ASSERT_EQ(1, actual.size, "%" PRIi32);
+        TEST_ASSERT_EQ(12.5364470, actual.readings[0], "%lf");
+
+        TestIOBuffers_init(buffers,
+                           "sch_a 2024-03-10 07:01:06.000 1.5 2.5" RESPONSE_TERMINATOR
+                           "polling 2024-03-10 07:01:06.000 3.5" RESPONSE_TERMINATOR,
+                           0);
+        buffers->streamSample.size = callbackSizes[i % 2];
+        err = polls[i / 2](conn, &actual);
+        TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+        TEST_ASSERT_EQ(1, actual.channelCount, "%" PRIi32);
+        TEST_ASSERT_EQ(false, actual.readingsDropped, "%d");
+        TEST_ASSERT_EQ(3.5, actual.readings[0], "%lf");
+        TEST_ASSERT_STR_EQ("sch_a", buffers->deliveredSample.scheduleLabel);
+        TEST_ASSERT_EQ(callbackSizes[i % 2] == 1, buffers->deliveredSample.readingsDropped, "%d");
+    }
+
+    return true;
+}
+
+/* A streamed sample which does not fit is a success: only the sample callback
+ * learns of it, from the sample. */
+TEST_LOGGER4(readSampleReadingsTruncated)
+{
+    conn->outputFormat =
+        (RBRGen4OutputFormat) {.sn = false, .scheduleLabel = true, .dateTime = true, .crc = false};
+    TestIOBuffers_init(buffers, "sch_a 2024-03-10 07:01:06.000 1.5 2.5" RESPONSE_TERMINATOR, 0);
+    buffers->streamSample.size = 1;
+
+    RBRGen4Error err = RBRGen4_readSample(conn);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_EQ(1, buffers->deliveredSample.channelCount, "%" PRIi32);
+    TEST_ASSERT_EQ(true, buffers->deliveredSample.readingsDropped, "%d");
+    TEST_ASSERT_EQ(1.5, buffers->deliveredSample.readings[0], "%lf");
 
     return true;
 }
@@ -1023,6 +1544,88 @@ TEST_LOGGER4(pollRejectsSampleWithoutReadings)
     return true;
 }
 
+/* A list that counts entries but has no array to hold them is refused before
+ * anything is sent. */
+TEST_LOGGER4(pollChannelsWithoutListStorage)
+{
+    RBRGen4Error err;
+    RBRGEN4_SAMPLE_DECL(actual, 1);
+    RBRGen4ChannelReferenceList channelList = {
+        .size = 1,
+        .len = 1,
+        .references = NULL,
+    };
+
+    TestIOBuffers_init(buffers, "", 0);
+    err = RBRGen4_pollChannels(conn, false, &channelList, &actual);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_INVALID_PARAMETER_VALUE, err, RBRGen4Error);
+    TEST_ASSERT_STR_EQ("", buffers->writeBuffer);
+
+    return true;
+}
+
+static RBRGen4Error pollChannelsValue(RBRGen4 *conn, const char *channel)
+{
+    RBRGEN4_SAMPLE_DECL(sample, 2);
+    RBRGen4ChannelReference referenceBuf[] = {"temperature_00", ""};
+    const RBRGen4ChannelReferenceList channelList = {
+        .size = 2,
+        .len = 2,
+        .references = referenceBuf,
+    };
+    TEST_COPY_LABEL(referenceBuf[1], channel);
+    return RBRGen4_pollChannels(conn, false, &channelList, &sample);
+}
+
+static RBRGen4Error pollGroupsValue(RBRGen4 *conn, const char *group)
+{
+    RBRGEN4_SAMPLE_DECL(sample, 2);
+    RBRGen4Label labelBuf[] = {"g_1", ""};
+    const RBRGen4LabelList groupList = {
+        .size = 2,
+        .len = 2,
+        .labels = labelBuf,
+    };
+    TEST_COPY_LABEL(labelBuf[1], group);
+    return RBRGen4_pollGroups(conn, false, &groupList, &sample);
+}
+
+/* Each entry of a poll's channel or group list is checked before the
+ * command: a space, a carriage return or a line feed would split it. */
+TEST_LOGGER4(pollRefusesNonTokens)
+{
+    TEST_ASSERT(TestValue_refusesNonTokens(conn, buffers, pollChannelsValue));
+    TEST_ASSERT(TestValue_refusesNonTokens(conn, buffers, pollGroupsValue));
+
+    return true;
+}
+
+/* A line whose serial number starts with a byte outside ASCII is not a
+ * sample: the poll skips it and takes the sample which follows. */
+TEST_LOGGER4(pollSkipsSerialNumberOutsideAscii)
+{
+    RBRGen4Error err;
+    RBRGEN4_SAMPLE_DECL(actual, TESTS_CHANNEL_MAX);
+    const RBRGen4OutputFormat savedOutputFormat = conn->outputFormat;
+
+    conn->outputFormat =
+        (RBRGen4OutputFormat) {.sn = true, .scheduleLabel = false, .dateTime = false, .crc = false};
+    TestIOBuffers_init(buffers,
+                       "RBR \xC9"
+                       "99999 1.5 2.5" RESPONSE_TERMINATOR
+                       "RBR 999999 12.5364470e+000 9.91695000e+000" RESPONSE_TERMINATOR,
+                       0);
+    err = RBRGen4_poll(conn, false, &actual);
+    conn->outputFormat = savedOutputFormat;
+
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_EQ(2, actual.channelCount, "%" PRIi32);
+    TEST_ASSERT_EQ(12.5364470, actual.readings[0], "%lf");
+    TEST_ASSERT_EQ(9.91695000, actual.readings[1], "%lf");
+
+    return true;
+}
+
 /* A streamed sample forwarded to the callback fills the callback sample's
  * own storage even when the polled sample has less. */
 TEST_LOGGER4(streamedSampleFillsLargerCallbackStorage)
@@ -1038,8 +1641,8 @@ TEST_LOGGER4(streamedSampleFillsLargerCallbackStorage)
         "RBR 999999 polling 9.83602000e+000" RESPONSE_TERMINATOR,
         0);
 
-    RBRGEN4_LABEL_LIST_DECL(channelList, 1);
-    PollTest_labelList("pressure_00", &channelList);
+    RBRGEN4_CHANNEL_REFERENCE_LIST_DECL(channelList, 1);
+    PollTest_channelList("pressure_00", &channelList);
     err = RBRGen4_pollChannels(conn, true, &channelList, &actual);
     TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
     TEST_ASSERT_STR_EQ("polling", actual.scheduleLabel);
@@ -1072,8 +1675,8 @@ TEST_LOGGER4(streamedSampleTruncatedToSmallerCallbackStorage)
     buffers->streamSample.size = 1;
     buffers->streamReadings[1] = -1.0;
 
-    RBRGEN4_LABEL_LIST_DECL(channelList, 1);
-    PollTest_labelList("pressure_00", &channelList);
+    RBRGEN4_CHANNEL_REFERENCE_LIST_DECL(channelList, 1);
+    PollTest_channelList("pressure_00", &channelList);
     err = RBRGen4_pollChannels(conn, true, &channelList, &actual);
     TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
     TEST_ASSERT_STR_EQ("polling", actual.scheduleLabel);
@@ -1088,6 +1691,145 @@ TEST_LOGGER4(streamedSampleTruncatedToSmallerCallbackStorage)
     TEST_ASSERT_EQ(9.84050000, buffers->deliveredSample.readings[0], "%lf");
     /* Untouched: the copy stops at the callback sample's own size. */
     TEST_ASSERT_EQ(-1.0, buffers->streamReadings[1], "%lf");
+
+    return true;
+}
+
+/** \brief The datatypes a test's samples carry, which the library never reads. */
+static const RBRGen4DataType reservedDataTypes[TESTS_CHANNEL_MAX] = {
+    RBRGEN4_DATA_TYPE_FLOAT32,
+    RBRGEN4_DATA_TYPE_BYTES128,
+    RBRGEN4_DATA_TYPE_INT32,
+};
+
+/** \brief The fill of a test's byte buffers, which the library never writes. */
+#define RESERVED_FILL 0xA5
+
+/**
+ * \brief Set the reserved fields of a sample, which the library must ignore: the
+ * datatypes, a byte buffer filled with #RESERVED_FILL, its size, and a
+ * byte count left from an earlier sample.
+ *
+ * \param [in,out] sample the sample
+ * \param [out] bytes the byte buffer
+ * \param [in] bytesSize the byte buffer's size
+ */
+static void reservedFields_set(RBRGen4Sample *sample, uint8_t *bytes, int32_t bytesSize)
+{
+    memset(bytes, RESERVED_FILL, (size_t) bytesSize);
+    sample->dataTypes = reservedDataTypes;
+    sample->bytes = bytes;
+    sample->bytesSize = bytesSize;
+    sample->bytesLen = 7;
+}
+
+/**
+ * \brief Whether a sample's reserved fields are as reservedFields_set() left
+ * them, the byte count aside, which the library clears; and whether neither
+ * the datatypes nor the byte buffer was written.
+ *
+ * \param [in] sample the sample
+ * \param [in] bytes the byte buffer reservedFields_set() was given
+ * \param [in] bytesSize its size
+ * \return whether the fields survived untouched
+ */
+static bool reservedFields_survived(const RBRGen4Sample *sample, const uint8_t *bytes,
+                                    int32_t bytesSize)
+{
+    TEST_ASSERT(sample->dataTypes == reservedDataTypes);
+    TEST_ASSERT(sample->bytes == bytes);
+    TEST_ASSERT_EQ(bytesSize, sample->bytesSize, "%" PRIi32);
+    TEST_ASSERT_EQ(0, sample->bytesLen, "%" PRIi32);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_DATA_TYPE_FLOAT32, reservedDataTypes[0], RBRGen4DataType);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_DATA_TYPE_BYTES128, reservedDataTypes[1], RBRGen4DataType);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_DATA_TYPE_INT32, reservedDataTypes[2], RBRGen4DataType);
+    for (int32_t i = 0; i < bytesSize; ++i) {
+        TEST_ASSERT_EQ(RESERVED_FILL, bytes[i], "%d");
+    }
+
+    return true;
+}
+
+/* The reserved fields a caller sets survive a poll, whichever sample the
+ * poll parses into, and a streamed read; the library neither reads them nor
+ * writes through them, and clears the byte count. */
+TEST_LOGGER4(reservedFieldsSurvivePollAndStream)
+{
+    uint8_t pollBytes[16];
+    uint8_t streamBytes[24];
+    RBRGEN4_CHANNEL_REFERENCE_LIST_DECL(channelList, 1);
+    PollTest_channelList("pressure_00", &channelList);
+    conn->outputFormat =
+        (RBRGen4OutputFormat) {.sn = true, .scheduleLabel = true, .dateTime = false, .crc = false};
+
+    /* A poll parsed into the caller's sample, with a streamed sample before
+     * it copied to the callback's. */
+    RBRGEN4_SAMPLE_DECL(actual, TESTS_CHANNEL_MAX);
+    TestIOBuffers_init(buffers,
+                       "RBR 999999 sch_a 9.84050000e+000 12.5362918e+000" RESPONSE_TERMINATOR
+                       "RBR 999999 polling 9.83602000e+000" RESPONSE_TERMINATOR,
+                       0);
+    reservedFields_set(&actual, pollBytes, sizeof(pollBytes));
+    reservedFields_set(&buffers->streamSample, streamBytes, sizeof(streamBytes));
+    RBRGen4Error err = RBRGen4_pollChannels(conn, true, &channelList, &actual);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_EQ(9.83602000, actual.readings[0], "%lf");
+    TEST_ASSERT(reservedFields_survived(&actual, pollBytes, sizeof(pollBytes)));
+    TEST_ASSERT(reservedFields_survived(&buffers->streamSample, streamBytes, sizeof(streamBytes)));
+    TEST_ASSERT(buffers->deliveredSample.dataTypes == reservedDataTypes);
+
+    /* A poll parsed into the callback's larger sample, then copied to the
+     * caller's. */
+    RBRGEN4_SAMPLE_DECL(small, 1);
+    TestIOBuffers_init(buffers,
+                       "RBR 999999 sch_a 9.84050000e+000 12.5362918e+000" RESPONSE_TERMINATOR
+                       "RBR 999999 polling 9.83602000e+000" RESPONSE_TERMINATOR,
+                       0);
+    reservedFields_set(&small, pollBytes, sizeof(pollBytes));
+    reservedFields_set(&buffers->streamSample, streamBytes, sizeof(streamBytes));
+    err = RBRGen4_pollChannels(conn, true, &channelList, &small);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_EQ(9.83602000, small.readings[0], "%lf");
+    TEST_ASSERT(reservedFields_survived(&small, pollBytes, sizeof(pollBytes)));
+    TEST_ASSERT(reservedFields_survived(&buffers->streamSample, streamBytes, sizeof(streamBytes)));
+
+    /* A streamed read. */
+    TestIOBuffers_init(
+        buffers, "RBR 999999 sch_a 9.84050000e+000 12.5362918e+000" RESPONSE_TERMINATOR, 0);
+    reservedFields_set(&buffers->streamSample, streamBytes, sizeof(streamBytes));
+    err = RBRGen4_readSample(conn);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_EQ(2, buffers->deliveredSample.channelCount, "%" PRIi32);
+    TEST_ASSERT(reservedFields_survived(&buffers->streamSample, streamBytes, sizeof(streamBytes)));
+
+    return true;
+}
+
+/* The reserved fields change nothing: a bytes128 column the datatypes name is
+ * read as a number, and one which is not a number makes the line no sample, so
+ * a poll waits for one and times out. */
+TEST_LOGGER4(reservedFieldsAreIgnored)
+{
+    uint8_t bytes[16];
+    RBRGEN4_SAMPLE_DECL(actual, TESTS_CHANNEL_MAX);
+    RBRGEN4_CHANNEL_REFERENCE_LIST_DECL(channelList, 3);
+    PollTest_channelList("temperature_00|serial_00|count_00", &channelList);
+    conn->outputFormat =
+        (RBRGen4OutputFormat) {.sn = false, .scheduleLabel = true, .dateTime = false, .crc = false};
+
+    TestIOBuffers_init(buffers, "polling 18.1745130 1234 -17" RESPONSE_TERMINATOR, 0);
+    reservedFields_set(&actual, bytes, sizeof(bytes));
+    RBRGen4Error err = RBRGen4_pollChannels(conn, true, &channelList, &actual);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_SUCCESS, err, RBRGen4Error);
+    TEST_ASSERT_EQ(3, actual.channelCount, "%" PRIi32);
+    TEST_ASSERT_EQ(1234.0, actual.readings[1], "%lf");
+    TEST_ASSERT(reservedFields_survived(&actual, bytes, sizeof(bytes)));
+
+    TestIOBuffers_init(buffers, "polling 18.1745130 0A4F -17" RESPONSE_TERMINATOR, 0);
+    reservedFields_set(&actual, bytes, sizeof(bytes));
+    err = RBRGen4_pollChannels(conn, true, &channelList, &actual);
+    TEST_ASSERT_ENUM_EQ(RBRGEN4_CALLBACK_ERROR, err, RBRGen4Error);
+    TEST_ASSERT(reservedFields_survived(&actual, bytes, sizeof(bytes)));
 
     return true;
 }

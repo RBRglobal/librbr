@@ -15,7 +15,9 @@
 
 /* Required for open. */
 #include <fcntl.h>
-/* Required for memset. */
+/* Required for fprintf. */
+#include <stdio.h>
+/* Required for memset, strncmp. */
 #include <string.h>
 /* Required for select. */
 #include <sys/select.h>
@@ -166,4 +168,18 @@ RBRGen4Error instrumentWrite(const RBRGen4 *conn, const void *const data, int32_
     }
 
     return RBRGEN4_SUCCESS;
+}
+
+RBRGen4Error requireApiVersion3(const RBRGen4 *conn, const char *programName)
+{
+    if (strncmp(conn->id.apiVersion, "3.", 2) == 0) {
+        return RBRGEN4_SUCCESS;
+    }
+
+    fprintf(stderr,
+            "%s: the instrument reports API %s; this example needs API 3.x and has changed "
+            "nothing on it.\n",
+            programName,
+            conn->id.apiVersion[0] != '\0' ? conn->id.apiVersion : "(none)");
+    return RBRGEN4_UNSUPPORTED;
 }

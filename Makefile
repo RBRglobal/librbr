@@ -234,6 +234,8 @@ GEN4_TEST_MODULES := communication \
                      configuration \
                      deployment \
                      instrument \
+                     internal \
+                     locale \
                      memory \
                      realtime
 

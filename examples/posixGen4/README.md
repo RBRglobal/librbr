@@ -5,7 +5,7 @@
 
 ## Setup
 * Hardware: an RBR Generation 4 instrument (SL4, SEN4, or L4) with a
-  serial or USB connection
+  serial or USB connection, whose firmware implements Gen4 command API 3.2
 * Runtime environment: Linux, macOS, or Cygwin
 
 Not all examples require hardware (`posix-footprint` runs standalone).
@@ -36,12 +36,15 @@ File name     |  command to use it | things to know
 ------------- | ------------- | -------------
 `posix-communications.c` | `./posix-communications <device>` | reports how the instrument is connected and powered, then puts it to sleep; writes nothing
 `posix-download.c` | `./posix-download <device>` | downloads one schedule's data from the dataset recorded by posix-enable; writes nothing
-`posix-enable-multiconfig.c` | `./posix-enable-multiconfig <device>` | **clears the instrument configuration**, defines ascent and park configurations, and enables the ascent one
-`posix-enable.c` | `./posix-enable <device>` | **clears the instrument configuration** and enables a deployment with a single schedule and configuration
+`posix-enable-multiconfig.c` | `./posix-enable-multiconfig <device>` | **deletes every dataset (all the data recorded on the instrument), config, schedule, sub-schedule and group on the instrument**, then defines ascent and park configurations, and enables the ascent one
+`posix-enable.c` | `./posix-enable <device>` | **deletes every dataset (all the data recorded on the instrument), config, schedule, sub-schedule and group on the instrument**, then enables a deployment with a single schedule and configuration
 `posix-footprint.c` | `./posix-footprint` | prints the memory footprint of the library structures; no instrument needed
 `posix-generation.c` | `./posix-generation <device>` | reports the instrument generation
 `posix-poll.c` | `./posix-poll <device>` | polls on-demand samples; writes nothing
-`posix-stream.c` | `./posix-stream <device>` | **clears the instrument configuration**, enables a streaming deployment, prints samples until Ctrl-C, then disables
+`posix-stream.c` | `./posix-stream <device>` | **deletes every dataset (all the data recorded on the instrument), config, schedule, sub-schedule and group on the instrument**, then enables a streaming deployment, prints samples until Ctrl-C, and disables
+
+Download anything you need from the instrument before running an example that deletes.
+Those examples stop before they change anything on an instrument whose `id4` reports a command API other than 3.x.
 
 ## Contributing
 

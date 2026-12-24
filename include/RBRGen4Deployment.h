@@ -90,14 +90,22 @@ RBRGen4Error RBRGen4_setClock(RBRGen4 *conn, const RBRGen4Clock *clock);
  * \see RBRGen4_resume()
  */
 typedef enum RBRGen4DeploymentStatus {
-    /** The deployment is sampling. */
-    RBRGEN4_DEPLOYMENT_STATUS_SAMPLING,
+    /**
+     * The deployment is running its schedules: a schedule may be sampling, or
+     * its sub-schedule waiting for its entry condition.
+     */
+    RBRGEN4_DEPLOYMENT_STATUS_ACTIVE,
     /** The deployment is waiting on its gating condition. */
     RBRGEN4_DEPLOYMENT_STATUS_GATED,
     /** The deployment is paused. */
     RBRGEN4_DEPLOYMENT_STATUS_PAUSED,
-    /** No deployment is active. */
+    /** No deployment is enabled. */
     RBRGEN4_DEPLOYMENT_STATUS_INACTIVE,
+    /**
+     * Every schedule of the deployment has completed. The deployment is still
+     * enabled, but nothing samples until it is disabled.
+     */
+    RBRGEN4_DEPLOYMENT_STATUS_COMPLETED,
     /** The number of specific deployment statuses. */
     RBRGEN4_DEPLOYMENT_STATUS_COUNT,
     /** An unknown or unrecognized deployment status. */
@@ -119,8 +127,8 @@ const char *RBRGen4DeploymentStatus_name(RBRGen4DeploymentStatus status);
  * \see RBRGen4Deployment
  */
 typedef enum RBRGen4DeploymentGate {
-    /** No gating condition. */
-    RBRGEN4_DEPLOYMENT_GATE_NONE,
+    /** No gating condition: sampling starts once the instrument is enabled. */
+    RBRGEN4_DEPLOYMENT_GATE_OFF,
     /** Gated on the deployment start time. */
     RBRGEN4_DEPLOYMENT_GATE_TIME,
     /** Gated on the end cap position. */
@@ -166,13 +174,6 @@ typedef struct RBRGen4Deployment {
 
     /** \brief The gating condition of the next deployment. */
     RBRGen4DeploymentGate gate;
-
-    /**
-     * \brief Whether any of the instrument's channels are being simulated.
-     *
-     * \readonly
-     */
-    bool simulation;
 } RBRGen4Deployment;
 
 /**
@@ -204,8 +205,7 @@ RBRGen4Error RBRGen4_getDeployment(RBRGen4 *conn, RBRGen4Deployment *deployment)
  * \command{deployment}
  *
  * \note RBRGen4Deployment.startTime is sent only when RBRGen4Deployment.gate is
- * #RBRGEN4_DEPLOYMENT_GATE_TIME. RBRGen4Deployment.status and
- * RBRGen4Deployment.simulation are never sent.
+ * #RBRGEN4_DEPLOYMENT_GATE_TIME. RBRGen4Deployment.status is never sent.
  *
  * \param [in] conn the instrument connection
  * \param [in] deployment the deployment parameters
@@ -234,8 +234,9 @@ RBRGen4Error RBRGen4_setDeployment(RBRGen4 *conn, const RBRGen4Deployment *deplo
  * \return #RBRGEN4_TIMEOUT when a timeout occurs
  * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
  * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
- * \return #RBRGEN4_HARDWARE_ERROR when the instrument is not enabled, or another hardware error
- *         occurs
+ * \return #RBRGEN4_HARDWARE_ERROR when the instrument is not enabled (ERR-406), the deployment is
+ *         gated (ERR-446), the instrument denies the `pauseresume` permission (ERR-109), or
+ *         another hardware error occurs
  * \see RBRGen4_resume()
  */
 RBRGen4Error RBRGen4_pause(RBRGen4 *conn, RBRGen4DeploymentStatus *status);
@@ -252,37 +253,12 @@ RBRGen4Error RBRGen4_pause(RBRGen4 *conn, RBRGen4DeploymentStatus *status);
  * \return #RBRGEN4_TIMEOUT when a timeout occurs
  * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
  * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
- * \return #RBRGEN4_HARDWARE_ERROR when the instrument is not enabled, or another hardware error
- *         occurs
+ * \return #RBRGEN4_HARDWARE_ERROR when the instrument is not enabled or the deployment not paused
+ *         (ERR-407), the deployment is gated (ERR-447), the instrument denies the `pauseresume`
+ *         permission (ERR-109), or another hardware error occurs
  * \see RBRGen4_pause()
  */
 RBRGen4Error RBRGen4_resume(RBRGen4 *conn, RBRGen4DeploymentStatus *status);
-
-/**
- * \brief Possible data storage modes for a deployment.
- *
- * \see RBRGen4_verify()
- * \see RBRGen4_enable()
- */
-typedef enum RBRGen4DeploymentStorageMode {
-    /** Calibration equations are applied to all channel data. */
-    RBRGEN4_STORAGE_MODE_NORMAL,
-    /** Calibration equations are not applied. */
-    RBRGEN4_STORAGE_MODE_CALIBRATION,
-    /** The number of specific storage modes. */
-    RBRGEN4_STORAGE_MODE_COUNT,
-    /** An unknown or unrecognized storage mode. */
-    RBRGEN4_UNKNOWN_STORAGE_MODE,
-} RBRGen4DeploymentStorageMode;
-
-/**
- * \brief Get a human-readable string name for a deployment storageMode.
- *
- * \param [in] storageMode the deployment storage mode
- * \return a string name for the deployment storage mode
- * \see RBRGen4Error_name() for a description of the format of names
- */
-const char *RBRGen4DeploymentStorageMode_name(RBRGen4DeploymentStorageMode storageMode);
 
 /**
  * \brief Perform the deployment consistency checks of the `enable` command
@@ -297,7 +273,6 @@ const char *RBRGen4DeploymentStorageMode_name(RBRGen4DeploymentStorageMode stora
  * \param [in] conn the instrument connection
  * \param [in] config the configuration which would define this deployment
  * \param [in] datasetLabel the label which would be given to the deployment's dataset, or `NULL`
- * \param [in] storageMode the data storage mode which would be used
  * \param [out] state the state the instrument would assume; untouched unless the command succeeds
  * \return #RBRGEN4_SUCCESS when the checks all pass
  * \return #RBRGEN4_COMMAND_TOO_LONG when the command does not fit the command buffer
@@ -305,12 +280,12 @@ const char *RBRGen4DeploymentStorageMode_name(RBRGen4DeploymentStorageMode stora
  * \return #RBRGEN4_RESPONSE_TOO_LONG when a response does not fit the response buffer
  * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
  * \return #RBRGEN4_HARDWARE_ERROR when a check fails, or another hardware error occurs
- * \return #RBRGEN4_INVALID_PARAMETER_VALUE when the configuration or a given dataset label is empty
- *         or too long, or the storage mode is not a specific mode
+ * \return #RBRGEN4_INVALID_PARAMETER_VALUE when the configuration's label or a given dataset
+ *         label is empty, too long, holds a character other than a letter, a digit, `_` or `-`, or
+ *         is `all` in any case: nothing is sent
  * \see RBRGen4_enable()
  */
 RBRGen4Error RBRGen4_verify(RBRGen4 *conn, const RBRGen4Config *config, const char *datasetLabel,
-                            RBRGen4DeploymentStorageMode storageMode,
                             RBRGen4InstrumentState *state);
 
 /**
@@ -327,7 +302,6 @@ RBRGen4Error RBRGen4_verify(RBRGen4 *conn, const RBRGen4Config *config, const ch
  * \param [in] conn the instrument connection
  * \param [in] config the configuration which defines this deployment
  * \param [in] datasetLabel the label for the deployment's dataset, or `NULL`
- * \param [in] storageMode the data storage mode for this deployment
  * \param [out] state the state of the instrument; untouched unless the command succeeds
  * \return #RBRGEN4_SUCCESS when the instrument is enabled
  * \return #RBRGEN4_COMMAND_TOO_LONG when the command does not fit the command buffer
@@ -336,13 +310,13 @@ RBRGen4Error RBRGen4_verify(RBRGen4 *conn, const RBRGen4Config *config, const ch
  * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
  * \return #RBRGEN4_HARDWARE_ERROR when the instrument cannot be enabled, or another hardware error
  *         occurs
- * \return #RBRGEN4_INVALID_PARAMETER_VALUE when the configuration or a given dataset label is empty
- *         or too long, or the storage mode is not a specific mode
+ * \return #RBRGEN4_INVALID_PARAMETER_VALUE when the configuration's label or a given dataset
+ *         label is empty, too long, holds a character other than a letter, a digit, `_` or `-`, or
+ *         is `all` in any case: nothing is sent
  * \see RBRGen4_verify()
  * \see RBRGen4_disable()
  */
 RBRGen4Error RBRGen4_enable(RBRGen4 *conn, const RBRGen4Config *config, const char *datasetLabel,
-                            RBRGen4DeploymentStorageMode storageMode,
                             RBRGen4InstrumentState *state);
 
 /**

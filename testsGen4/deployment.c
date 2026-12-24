@@ -10,7 +10,7 @@
  * \brief Tests for instrument deployment commands.
  */
 
-/* Required for isnan, NAN. */
+/* Required for INFINITY, isnan, NAN. */
 #include <math.h>
 
 #include "tests.h"
@@ -174,6 +174,47 @@ TEST_LOGGER4(setClock)
             .response = "clock datetime=20260824120000 offsetfromutc=-12.00" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
         },
+        /* Two digits after the period, rounded half to even. */
+        {
+            .clock =
+                {
+                    .dateTime = 1787572800000LL,
+                    .offsetFromUtc = 0.125f,
+                },
+            .command = "clock datetime=20260824120000 offsetfromutc=0.12" COMMAND_TERMINATOR,
+            .response = "clock datetime=20260824120000 offsetfromutc=0.12" RESPONSE_TERMINATOR,
+            .expectedError = RBRGEN4_SUCCESS,
+        },
+        {
+            .clock =
+                {
+                    .dateTime = 1787572800000LL,
+                    .offsetFromUtc = -9.375f,
+                },
+            .command = "clock datetime=20260824120000 offsetfromutc=-9.38" COMMAND_TERMINATOR,
+            .response = "clock datetime=20260824120000 offsetfromutc=-9.38" RESPONSE_TERMINATOR,
+            .expectedError = RBRGEN4_SUCCESS,
+        },
+        {
+            .clock =
+                {
+                    .dateTime = 1787572800000LL,
+                    .offsetFromUtc = 5.996f,
+                },
+            .command = "clock datetime=20260824120000 offsetfromutc=6.00" COMMAND_TERMINATOR,
+            .response = "clock datetime=20260824120000 offsetfromutc=6.00" RESPONSE_TERMINATOR,
+            .expectedError = RBRGEN4_SUCCESS,
+        },
+        {
+            .clock =
+                {
+                    .dateTime = 1787572800000LL,
+                    .offsetFromUtc = -0.001f,
+                },
+            .command = "clock datetime=20260824120000 offsetfromutc=-0.00" COMMAND_TERMINATOR,
+            .response = "clock datetime=20260824120000 offsetfromutc=-0.00" RESPONSE_TERMINATOR,
+            .expectedError = RBRGEN4_SUCCESS,
+        },
         /*
          * The offset is not range-checked: an offset the instrument will not
          * accept is sent and refused there.
@@ -186,6 +227,16 @@ TEST_LOGGER4(setClock)
                 },
             .command = "clock datetime=20260824120000 offsetfromutc=99.00" COMMAND_TERMINATOR,
             .response = "ERR-108 invalid argument to command: '99.00'" RESPONSE_TERMINATOR,
+            .expectedError = RBRGEN4_HARDWARE_ERROR,
+        },
+        {
+            .clock =
+                {
+                    .dateTime = 1787572800000LL,
+                    .offsetFromUtc = -INFINITY,
+                },
+            .command = "clock datetime=20260824120000 offsetfromutc=-inf" COMMAND_TERMINATOR,
+            .response = "ERR-108 invalid argument to command: '-inf'" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_HARDWARE_ERROR,
         },
         /* `NAN` would emit "nan", so it is refused before the command. */
@@ -253,87 +304,93 @@ typedef struct GetDeploymentTest {
 TEST_LOGGER4(getDeployment)
 {
     GetDeploymentTest tests[] = {
-        /* No gating condition, so no start time is reported. */
+        /*
+         * No gating condition, so no start time is reported. `rawmode` is not
+         * modelled and is ignored.
+         */
         {
-            .response = "deployment status=inactive gate=none simulation=off" RESPONSE_TERMINATOR,
+            .response = "deployment status=inactive rawmode=off gate=off" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
             .expected =
                 {
                     .startTime = 0,
                     .status = RBRGEN4_DEPLOYMENT_STATUS_INACTIVE,
-                    .gate = RBRGEN4_DEPLOYMENT_GATE_NONE,
-                    .simulation = false,
+                    .gate = RBRGEN4_DEPLOYMENT_GATE_OFF,
                 },
         },
         /* Time gating adds the start time, ahead of the other parameters. */
         {
-            .response = "deployment starttime=20270101000000 status=inactive gate=time "
-                        "simulation=off" RESPONSE_TERMINATOR,
+            .response = "deployment starttime=20300101000000 status=inactive rawmode=off "
+                        "gate=time" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
             .expected =
                 {
-                    .startTime = 1798761600000LL,
+                    .startTime = 1893456000000LL,
                     .status = RBRGEN4_DEPLOYMENT_STATUS_INACTIVE,
                     .gate = RBRGEN4_DEPLOYMENT_GATE_TIME,
-                    .simulation = false,
                 },
         },
         {
-            .response = "deployment status=sampling gate=none simulation=off" RESPONSE_TERMINATOR,
+            .response = "deployment status=active rawmode=off gate=off" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
             .expected =
                 {
                     .startTime = 0,
-                    .status = RBRGEN4_DEPLOYMENT_STATUS_SAMPLING,
-                    .gate = RBRGEN4_DEPLOYMENT_GATE_NONE,
-                    .simulation = false,
+                    .status = RBRGEN4_DEPLOYMENT_STATUS_ACTIVE,
+                    .gate = RBRGEN4_DEPLOYMENT_GATE_OFF,
                 },
         },
         {
-            .response = "deployment status=paused gate=none simulation=off" RESPONSE_TERMINATOR,
+            .response = "deployment status=paused rawmode=off gate=off" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
             .expected =
                 {
                     .startTime = 0,
                     .status = RBRGEN4_DEPLOYMENT_STATUS_PAUSED,
-                    .gate = RBRGEN4_DEPLOYMENT_GATE_NONE,
-                    .simulation = false,
+                    .gate = RBRGEN4_DEPLOYMENT_GATE_OFF,
                 },
         },
         {
-            .response = "deployment starttime=20270101000000 status=gated gate=time "
-                        "simulation=off" RESPONSE_TERMINATOR,
+            .response = "deployment starttime=20300101000000 status=gated rawmode=off "
+                        "gate=time" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
             .expected =
                 {
-                    .startTime = 1798761600000LL,
+                    .startTime = 1893456000000LL,
                     .status = RBRGEN4_DEPLOYMENT_STATUS_GATED,
                     .gate = RBRGEN4_DEPLOYMENT_GATE_TIME,
-                    .simulation = false,
+                },
+        },
+        /* Every schedule has completed, and the deployment is still enabled. */
+        {
+            .response = "deployment status=completed rawmode=off gate=off" RESPONSE_TERMINATOR,
+            .expectedError = RBRGEN4_SUCCESS,
+            .expected =
+                {
+                    .startTime = 0,
+                    .status = RBRGEN4_DEPLOYMENT_STATUS_COMPLETED,
+                    .gate = RBRGEN4_DEPLOYMENT_GATE_OFF,
                 },
         },
         {
             .response =
-                "deployment status=inactive gate=twistactivation simulation=on" RESPONSE_TERMINATOR,
+                "deployment status=inactive rawmode=off gate=twistactivation" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
             .expected =
                 {
                     .startTime = 0,
                     .status = RBRGEN4_DEPLOYMENT_STATUS_INACTIVE,
                     .gate = RBRGEN4_DEPLOYMENT_GATE_TWISTACTIVATION,
-                    .simulation = true,
                 },
         },
         {
-            .response =
-                "deployment status=inactive gate=wetswitch simulation=off" RESPONSE_TERMINATOR,
+            .response = "deployment status=inactive rawmode=off gate=wetswitch" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
             .expected =
                 {
                     .startTime = 0,
                     .status = RBRGEN4_DEPLOYMENT_STATUS_INACTIVE,
                     .gate = RBRGEN4_DEPLOYMENT_GATE_WETSWITCH,
-                    .simulation = false,
                 },
         },
         /*
@@ -341,14 +398,24 @@ TEST_LOGGER4(getDeployment)
          * the first member.
          */
         {
-            .response = "deployment status=bogus gate=bogus simulation=off" RESPONSE_TERMINATOR,
+            .response = "deployment status=bogus rawmode=off gate=bogus" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
             .expected =
                 {
                     .startTime = 0,
                     .status = RBRGEN4_UNKNOWN_DEPLOYMENT_STATUS,
                     .gate = RBRGEN4_UNKNOWN_DEPLOYMENT_GATE,
-                    .simulation = false,
+                },
+        },
+        /* So do the values API 2.1 used for `active` and `off`. */
+        {
+            .response = "deployment status=sampling gate=none simulation=off" RESPONSE_TERMINATOR,
+            .expectedError = RBRGEN4_SUCCESS,
+            .expected =
+                {
+                    .startTime = 0,
+                    .status = RBRGEN4_UNKNOWN_DEPLOYMENT_STATUS,
+                    .gate = RBRGEN4_UNKNOWN_DEPLOYMENT_GATE,
                 },
         },
         /* An unreported parameter is left unknown, not zero. */
@@ -360,20 +427,18 @@ TEST_LOGGER4(getDeployment)
                     .startTime = 0,
                     .status = RBRGEN4_UNKNOWN_DEPLOYMENT_STATUS,
                     .gate = RBRGEN4_UNKNOWN_DEPLOYMENT_GATE,
-                    .simulation = false,
                 },
         },
         /* Keys the library does not model are ignored. */
         {
             .response =
-                "deployment status=inactive gate=none simulation=off bogus=1" RESPONSE_TERMINATOR,
+                "deployment status=inactive rawmode=off gate=off bogus=1" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
             .expected =
                 {
                     .startTime = 0,
                     .status = RBRGEN4_DEPLOYMENT_STATUS_INACTIVE,
-                    .gate = RBRGEN4_DEPLOYMENT_GATE_NONE,
-                    .simulation = false,
+                    .gate = RBRGEN4_DEPLOYMENT_GATE_OFF,
                 },
         },
         {0},
@@ -390,7 +455,6 @@ TEST_LOGGER4(getDeployment)
         TEST_ASSERT_EQ(tests[i].expected.startTime, actual.startTime, "%" PRIi64);
         TEST_ASSERT_ENUM_EQ(tests[i].expected.status, actual.status, RBRGen4DeploymentStatus);
         TEST_ASSERT_ENUM_EQ(tests[i].expected.gate, actual.gate, RBRGen4DeploymentGate);
-        TEST_ASSERT_EQ(tests[i].expected.simulation, actual.simulation, "%d");
     }
 
     return true;
@@ -415,11 +479,10 @@ TEST_LOGGER4(setDeployment)
                 {
                     .startTime = 0,
                     .status = RBRGEN4_DEPLOYMENT_STATUS_INACTIVE,
-                    .gate = RBRGEN4_DEPLOYMENT_GATE_NONE,
-                    .simulation = false,
+                    .gate = RBRGEN4_DEPLOYMENT_GATE_OFF,
                 },
-            .command = "deployment gate=none" COMMAND_TERMINATOR,
-            .response = "deployment gate=none" RESPONSE_TERMINATOR,
+            .command = "deployment gate=off" COMMAND_TERMINATOR,
+            .response = "deployment gate=off" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
         },
         /* A start time left over from a previous read is not sent either. */
@@ -429,7 +492,6 @@ TEST_LOGGER4(setDeployment)
                     .startTime = 1798761600000LL,
                     .status = RBRGEN4_DEPLOYMENT_STATUS_INACTIVE,
                     .gate = RBRGEN4_DEPLOYMENT_GATE_WETSWITCH,
-                    .simulation = false,
                 },
             .command = "deployment gate=wetswitch" COMMAND_TERMINATOR,
             .response = "deployment gate=wetswitch" RESPONSE_TERMINATOR,
@@ -441,7 +503,6 @@ TEST_LOGGER4(setDeployment)
                     .startTime = 0,
                     .status = RBRGEN4_DEPLOYMENT_STATUS_INACTIVE,
                     .gate = RBRGEN4_DEPLOYMENT_GATE_TWISTACTIVATION,
-                    .simulation = false,
                 },
             .command = "deployment gate=twistactivation" COMMAND_TERMINATOR,
             .response = "deployment gate=twistactivation" RESPONSE_TERMINATOR,
@@ -451,13 +512,12 @@ TEST_LOGGER4(setDeployment)
         {
             .deployment =
                 {
-                    .startTime = 1798761600000LL,
+                    .startTime = 1893456000000LL,
                     .status = RBRGEN4_DEPLOYMENT_STATUS_INACTIVE,
                     .gate = RBRGEN4_DEPLOYMENT_GATE_TIME,
-                    .simulation = false,
                 },
-            .command = "deployment gate=time starttime=20270101000000" COMMAND_TERMINATOR,
-            .response = "deployment gate=time starttime=20270101000000" RESPONSE_TERMINATOR,
+            .command = "deployment gate=time starttime=20300101000000" COMMAND_TERMINATOR,
+            .response = "deployment gate=time starttime=20300101000000" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
         },
         /*
@@ -471,7 +531,6 @@ TEST_LOGGER4(setDeployment)
                     .startTime = RBRGEN4_DATETIME_MIN - 1,
                     .status = RBRGEN4_DEPLOYMENT_STATUS_INACTIVE,
                     .gate = RBRGEN4_DEPLOYMENT_GATE_TIME,
-                    .simulation = false,
                 },
             .command = "",
             .response = "",
@@ -483,7 +542,6 @@ TEST_LOGGER4(setDeployment)
                     .startTime = RBRGEN4_DATETIME_MAX + 1,
                     .status = RBRGEN4_DEPLOYMENT_STATUS_INACTIVE,
                     .gate = RBRGEN4_DEPLOYMENT_GATE_TIME,
-                    .simulation = false,
                 },
             .command = "",
             .response = "",
@@ -494,11 +552,10 @@ TEST_LOGGER4(setDeployment)
                 {
                     .startTime = RBRGEN4_DATETIME_MAX + 1,
                     .status = RBRGEN4_DEPLOYMENT_STATUS_INACTIVE,
-                    .gate = RBRGEN4_DEPLOYMENT_GATE_NONE,
-                    .simulation = false,
+                    .gate = RBRGEN4_DEPLOYMENT_GATE_OFF,
                 },
-            .command = "deployment gate=none" COMMAND_TERMINATOR,
-            .response = "deployment gate=none" RESPONSE_TERMINATOR,
+            .command = "deployment gate=off" COMMAND_TERMINATOR,
+            .response = "deployment gate=off" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
         },
         /* The sentinels a getter can leave behind never reach the command. */
@@ -508,7 +565,6 @@ TEST_LOGGER4(setDeployment)
                     .startTime = 0,
                     .status = RBRGEN4_DEPLOYMENT_STATUS_INACTIVE,
                     .gate = RBRGEN4_UNKNOWN_DEPLOYMENT_GATE,
-                    .simulation = false,
                 },
             .command = "",
             .response = "",
@@ -520,7 +576,6 @@ TEST_LOGGER4(setDeployment)
                     .startTime = 0,
                     .status = RBRGEN4_DEPLOYMENT_STATUS_INACTIVE,
                     .gate = RBRGEN4_DEPLOYMENT_GATE_COUNT,
-                    .simulation = false,
                 },
             .command = "",
             .response = "",
@@ -531,25 +586,23 @@ TEST_LOGGER4(setDeployment)
             .deployment =
                 {
                     .startTime = 0,
-                    .status = RBRGEN4_DEPLOYMENT_STATUS_SAMPLING,
-                    .gate = RBRGEN4_DEPLOYMENT_GATE_NONE,
-                    .simulation = false,
+                    .status = RBRGEN4_DEPLOYMENT_STATUS_ACTIVE,
+                    .gate = RBRGEN4_DEPLOYMENT_GATE_OFF,
                 },
-            .command = "deployment gate=none" COMMAND_TERMINATOR,
+            .command = "deployment gate=off" COMMAND_TERMINATOR,
             .response = "ERR-105 command prohibited while logging" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_HARDWARE_ERROR,
         },
-        /* A gating condition the instrument does not offer is refused. */
+        /* A gating condition the instrument does not allow is refused. */
         {
             .deployment =
                 {
                     .startTime = 0,
                     .status = RBRGEN4_DEPLOYMENT_STATUS_INACTIVE,
                     .gate = RBRGEN4_DEPLOYMENT_GATE_WETSWITCH,
-                    .simulation = false,
                 },
             .command = "deployment gate=wetswitch" COMMAND_TERMINATOR,
-            .response = "ERR-108 invalid argument to command: 'wetswitch'" RESPONSE_TERMINATOR,
+            .response = "ERR-109 feature not available: 'wetswitch'" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_HARDWARE_ERROR,
         },
         {.deployment = {0}},
@@ -570,7 +623,6 @@ TEST_LOGGER4(setDeployment)
 typedef struct VerifyTest {
     const RBRGen4Config config;
     const char *datasetLabel;
-    RBRGen4DeploymentStorageMode storageMode;
     const char *command;
     const char *response;
     RBRGen4Error expectedError;
@@ -583,40 +635,37 @@ TEST_LOGGER4(verify)
         {
             .config =
                 {
-                    .label = "c_test",
+                    .label = "cf_1",
                 },
-            .datasetLabel = "d1",
-            .storageMode = RBRGEN4_STORAGE_MODE_NORMAL,
-            .command = "verify config=c_test dataset=d1 storagemode=normal" COMMAND_TERMINATOR,
-            .response = "verify config=c_test dataset=d1 storagemode=normal "
-                        "state=enabled" RESPONSE_TERMINATOR,
+            .datasetLabel = "ds_1",
+            .command = "verify config=cf_1 dataset=ds_1" COMMAND_TERMINATOR,
+            .response = "verify config=cf_1 dataset=ds_1 state=enabled" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
             .expectedState = RBRGEN4_INSTRUMENT_STATE_ENABLED,
         },
         {
             .config =
                 {
-                    .label = "pH_cal",
+                    .label = "profiling",
                 },
-            .datasetLabel = "d_pHcal_20260824",
-            .storageMode = RBRGEN4_STORAGE_MODE_CALIBRATION,
-            .command = "verify config=pH_cal dataset=d_pHcal_20260824 "
-                       "storagemode=calibration" COMMAND_TERMINATOR,
-            .response = "verify config=pH_cal dataset=d_pHcal_20260824 "
-                        "storagemode=calibration state=enabled" RESPONSE_TERMINATOR,
+            .datasetLabel = "test",
+            .command = "verify config=profiling dataset=test" COMMAND_TERMINATOR,
+            .response = "verify config=profiling dataset=test state=enabled" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
             .expectedState = RBRGEN4_INSTRUMENT_STATE_ENABLED,
         },
-        /* A `NULL` dataset label leaves the parameter out. */
+        /*
+         * A `NULL` dataset label leaves the parameter out, as an instrument
+         * whose storage permission is denied requires.
+         */
         {
             .config =
                 {
-                    .label = "c_test",
+                    .label = "cf_1",
                 },
             .datasetLabel = NULL,
-            .storageMode = RBRGEN4_STORAGE_MODE_NORMAL,
-            .command = "verify config=c_test storagemode=normal" COMMAND_TERMINATOR,
-            .response = "verify config=c_test storagemode=normal state=enabled" RESPONSE_TERMINATOR,
+            .command = "verify config=cf_1" COMMAND_TERMINATOR,
+            .response = "verify config=cf_1 state=enabled" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
             .expectedState = RBRGEN4_INSTRUMENT_STATE_ENABLED,
         },
@@ -630,10 +679,8 @@ TEST_LOGGER4(verify)
                     .label = "c_test",
                 },
             .datasetLabel = "d1",
-            .storageMode = RBRGEN4_STORAGE_MODE_NORMAL,
-            .command = "verify config=c_test dataset=d1 storagemode=normal" COMMAND_TERMINATOR,
-            .response = "verify state=disabled dataset=d1 config=c_test "
-                        "storagemode=normal" RESPONSE_TERMINATOR,
+            .command = "verify config=c_test dataset=d1" COMMAND_TERMINATOR,
+            .response = "verify state=disabled dataset=d1 config=c_test" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
             .expectedState = RBRGEN4_INSTRUMENT_STATE_DISABLED,
         },
@@ -644,8 +691,7 @@ TEST_LOGGER4(verify)
                     .label = "c_test",
                 },
             .datasetLabel = "d1",
-            .storageMode = RBRGEN4_STORAGE_MODE_NORMAL,
-            .command = "verify config=c_test dataset=d1 storagemode=normal" COMMAND_TERMINATOR,
+            .command = "verify config=c_test dataset=d1" COMMAND_TERMINATOR,
             .response = "verify config=c_test dataset=d1 state=bogus" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
             .expectedState = RBRGEN4_UNKNOWN_INSTRUMENT_STATE,
@@ -657,8 +703,7 @@ TEST_LOGGER4(verify)
                     .label = "c_test",
                 },
             .datasetLabel = "d1",
-            .storageMode = RBRGEN4_STORAGE_MODE_NORMAL,
-            .command = "verify config=c_test dataset=d1 storagemode=normal" COMMAND_TERMINATOR,
+            .command = "verify config=c_test dataset=d1" COMMAND_TERMINATOR,
             .response = "verify config=c_test dataset=d1" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
             .expectedState = RBRGEN4_UNKNOWN_INSTRUMENT_STATE,
@@ -670,7 +715,6 @@ TEST_LOGGER4(verify)
                     .label = "",
                 },
             .datasetLabel = "d1",
-            .storageMode = RBRGEN4_STORAGE_MODE_NORMAL,
             .command = "",
             .response = "",
             .expectedError = RBRGEN4_INVALID_PARAMETER_VALUE,
@@ -682,7 +726,6 @@ TEST_LOGGER4(verify)
                     .label = "c_test",
                 },
             .datasetLabel = "",
-            .storageMode = RBRGEN4_STORAGE_MODE_NORMAL,
             .command = "",
             .response = "",
             .expectedError = RBRGEN4_INVALID_PARAMETER_VALUE,
@@ -695,12 +738,10 @@ TEST_LOGGER4(verify)
                     .label = "c_test",
                 },
             .datasetLabel = "0123456789012345678901234567890",
-            .storageMode = RBRGEN4_STORAGE_MODE_NORMAL,
-            .command = "verify config=c_test dataset=0123456789012345678901234567890 "
-                       "storagemode=normal" COMMAND_TERMINATOR,
-            .response =
-                "verify config=c_test dataset=0123456789012345678901234567890 storagemode=normal "
-                "state=enabled" RESPONSE_TERMINATOR,
+            .command =
+                "verify config=c_test dataset=0123456789012345678901234567890" COMMAND_TERMINATOR,
+            .response = "verify config=c_test dataset=0123456789012345678901234567890 "
+                        "state=enabled" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
             .expectedState = RBRGEN4_INSTRUMENT_STATE_ENABLED,
         },
@@ -710,31 +751,6 @@ TEST_LOGGER4(verify)
                     .label = "c_test",
                 },
             .datasetLabel = "0123456789012345678901234567890123",
-            .storageMode = RBRGEN4_STORAGE_MODE_NORMAL,
-            .command = "",
-            .response = "",
-            .expectedError = RBRGEN4_INVALID_PARAMETER_VALUE,
-            .expectedState = RBRGEN4_UNKNOWN_INSTRUMENT_STATE,
-        },
-        {
-            .config =
-                {
-                    .label = "c_test",
-                },
-            .datasetLabel = "d1",
-            .storageMode = RBRGEN4_UNKNOWN_STORAGE_MODE,
-            .command = "",
-            .response = "",
-            .expectedError = RBRGEN4_INVALID_PARAMETER_VALUE,
-            .expectedState = RBRGEN4_UNKNOWN_INSTRUMENT_STATE,
-        },
-        {
-            .config =
-                {
-                    .label = "c_test",
-                },
-            .datasetLabel = "d1",
-            .storageMode = RBRGEN4_STORAGE_MODE_COUNT,
             .command = "",
             .response = "",
             .expectedError = RBRGEN4_INVALID_PARAMETER_VALUE,
@@ -747,22 +763,22 @@ TEST_LOGGER4(verify)
                     .label = "nope",
                 },
             .datasetLabel = "d1",
-            .storageMode = RBRGEN4_STORAGE_MODE_NORMAL,
-            .command = "verify config=nope dataset=d1 storagemode=normal" COMMAND_TERMINATOR,
+            .command = "verify config=nope dataset=d1" COMMAND_TERMINATOR,
             .response = "ERR-108 invalid argument to command: 'nope'" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_HARDWARE_ERROR,
             .expectedState = RBRGEN4_UNKNOWN_INSTRUMENT_STATE,
         },
+        /* A label the API does not allow, which the instrument would refuse
+         * (ERR-131), is refused before the command. */
         {
             .config =
                 {
                     .label = "c_test",
                 },
             .datasetLabel = "d.1",
-            .storageMode = RBRGEN4_STORAGE_MODE_NORMAL,
-            .command = "verify config=c_test dataset=d.1 storagemode=normal" COMMAND_TERMINATOR,
-            .response = "ERR-131 illegal character in label 'd.1'" RESPONSE_TERMINATOR,
-            .expectedError = RBRGEN4_HARDWARE_ERROR,
+            .command = "",
+            .response = "",
+            .expectedError = RBRGEN4_INVALID_PARAMETER_VALUE,
             .expectedState = RBRGEN4_UNKNOWN_INSTRUMENT_STATE,
         },
         {
@@ -771,8 +787,7 @@ TEST_LOGGER4(verify)
                     .label = "c_test",
                 },
             .datasetLabel = "d1",
-            .storageMode = RBRGEN4_STORAGE_MODE_NORMAL,
-            .command = "verify config=c_test dataset=d1 storagemode=normal" COMMAND_TERMINATOR,
+            .command = "verify config=c_test dataset=d1" COMMAND_TERMINATOR,
             .response = "ERR-120 'd1' is already in use" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_HARDWARE_ERROR,
             .expectedState = RBRGEN4_UNKNOWN_INSTRUMENT_STATE,
@@ -783,8 +798,7 @@ TEST_LOGGER4(verify)
                     .label = "c_test",
                 },
             .datasetLabel = "d5",
-            .storageMode = RBRGEN4_STORAGE_MODE_NORMAL,
-            .command = "verify config=c_test dataset=d5 storagemode=normal" COMMAND_TERMINATOR,
+            .command = "verify config=c_test dataset=d5" COMMAND_TERMINATOR,
             .response = "ERR-431 dataset limit of '4' reached, delete dataset(s) to make "
                         "space" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_HARDWARE_ERROR,
@@ -796,8 +810,7 @@ TEST_LOGGER4(verify)
                     .label = "c_test",
                 },
             .datasetLabel = "d2",
-            .storageMode = RBRGEN4_STORAGE_MODE_NORMAL,
-            .command = "verify config=c_test dataset=d2 storagemode=normal" COMMAND_TERMINATOR,
+            .command = "verify config=c_test dataset=d2" COMMAND_TERMINATOR,
             .response = "ERR-436 instrument was already enabled with different "
                         "settings" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_HARDWARE_ERROR,
@@ -812,8 +825,7 @@ TEST_LOGGER4(verify)
     for (int i = 0; tests[i].command != NULL; i++) {
         actual = RBRGEN4_UNKNOWN_INSTRUMENT_STATE;
         TestIOBuffers_init(buffers, tests[i].response, 0);
-        err = RBRGen4_verify(
-            conn, &tests[i].config, tests[i].datasetLabel, tests[i].storageMode, &actual);
+        err = RBRGen4_verify(conn, &tests[i].config, tests[i].datasetLabel, &actual);
         TEST_ASSERT_ENUM_EQ(tests[i].expectedError, err, RBRGen4Error);
         TEST_ASSERT_STR_EQ(tests[i].command, buffers->writeBuffer);
         TEST_ASSERT_ENUM_EQ(tests[i].expectedState, actual, RBRGen4InstrumentState);
@@ -825,7 +837,6 @@ TEST_LOGGER4(verify)
 typedef struct EnableTest {
     const RBRGen4Config config;
     const char *datasetLabel;
-    RBRGen4DeploymentStorageMode storageMode;
     const char *command;
     const char *response;
     RBRGen4Error expectedError;
@@ -838,40 +849,37 @@ TEST_LOGGER4(enable)
         {
             .config =
                 {
-                    .label = "c_test",
+                    .label = "cf_1",
                 },
-            .datasetLabel = "d1",
-            .storageMode = RBRGEN4_STORAGE_MODE_NORMAL,
-            .command = "enable config=c_test dataset=d1 storagemode=normal" COMMAND_TERMINATOR,
-            .response = "enable config=c_test dataset=d1 storagemode=normal "
-                        "state=enabled" RESPONSE_TERMINATOR,
+            .datasetLabel = "ds_1",
+            .command = "enable config=cf_1 dataset=ds_1" COMMAND_TERMINATOR,
+            .response = "enable config=cf_1 dataset=ds_1 state=enabled" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
             .expectedState = RBRGEN4_INSTRUMENT_STATE_ENABLED,
         },
         {
             .config =
                 {
-                    .label = "pH_cal",
+                    .label = "profiling",
                 },
-            .datasetLabel = "d_pHcal_20260824",
-            .storageMode = RBRGEN4_STORAGE_MODE_CALIBRATION,
-            .command = "enable config=pH_cal dataset=d_pHcal_20260824 "
-                       "storagemode=calibration" COMMAND_TERMINATOR,
-            .response = "enable config=pH_cal dataset=d_pHcal_20260824 "
-                        "storagemode=calibration state=enabled" RESPONSE_TERMINATOR,
+            .datasetLabel = "test",
+            .command = "enable config=profiling dataset=test" COMMAND_TERMINATOR,
+            .response = "enable config=profiling dataset=test state=enabled" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
             .expectedState = RBRGEN4_INSTRUMENT_STATE_ENABLED,
         },
-        /* A `NULL` dataset label leaves the parameter out. */
+        /*
+         * A `NULL` dataset label leaves the parameter out, as an instrument
+         * whose storage permission is denied requires.
+         */
         {
             .config =
                 {
-                    .label = "c_test",
+                    .label = "cf_1",
                 },
             .datasetLabel = NULL,
-            .storageMode = RBRGEN4_STORAGE_MODE_NORMAL,
-            .command = "enable config=c_test storagemode=normal" COMMAND_TERMINATOR,
-            .response = "enable config=c_test storagemode=normal state=enabled" RESPONSE_TERMINATOR,
+            .command = "enable config=cf_1" COMMAND_TERMINATOR,
+            .response = "enable config=cf_1 state=enabled" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
             .expectedState = RBRGEN4_INSTRUMENT_STATE_ENABLED,
         },
@@ -882,7 +890,6 @@ TEST_LOGGER4(enable)
                     .label = "",
                 },
             .datasetLabel = "d1",
-            .storageMode = RBRGEN4_STORAGE_MODE_NORMAL,
             .command = "",
             .response = "",
             .expectedError = RBRGEN4_INVALID_PARAMETER_VALUE,
@@ -894,7 +901,6 @@ TEST_LOGGER4(enable)
                     .label = "c_test",
                 },
             .datasetLabel = "",
-            .storageMode = RBRGEN4_STORAGE_MODE_NORMAL,
             .command = "",
             .response = "",
             .expectedError = RBRGEN4_INVALID_PARAMETER_VALUE,
@@ -907,12 +913,10 @@ TEST_LOGGER4(enable)
                     .label = "c_test",
                 },
             .datasetLabel = "0123456789012345678901234567890",
-            .storageMode = RBRGEN4_STORAGE_MODE_NORMAL,
-            .command = "enable config=c_test dataset=0123456789012345678901234567890 "
-                       "storagemode=normal" COMMAND_TERMINATOR,
-            .response =
-                "enable config=c_test dataset=0123456789012345678901234567890 storagemode=normal "
-                "state=enabled" RESPONSE_TERMINATOR,
+            .command =
+                "enable config=c_test dataset=0123456789012345678901234567890" COMMAND_TERMINATOR,
+            .response = "enable config=c_test dataset=0123456789012345678901234567890 "
+                        "state=enabled" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
             .expectedState = RBRGEN4_INSTRUMENT_STATE_ENABLED,
         },
@@ -926,19 +930,6 @@ TEST_LOGGER4(enable)
                     .label = "c_test",
                 },
             .datasetLabel = "0123456789012345678901234567890123",
-            .storageMode = RBRGEN4_STORAGE_MODE_NORMAL,
-            .command = "",
-            .response = "",
-            .expectedError = RBRGEN4_INVALID_PARAMETER_VALUE,
-            .expectedState = RBRGEN4_UNKNOWN_INSTRUMENT_STATE,
-        },
-        {
-            .config =
-                {
-                    .label = "c_test",
-                },
-            .datasetLabel = "d1",
-            .storageMode = RBRGEN4_UNKNOWN_STORAGE_MODE,
             .command = "",
             .response = "",
             .expectedError = RBRGEN4_INVALID_PARAMETER_VALUE,
@@ -951,8 +942,7 @@ TEST_LOGGER4(enable)
                     .label = "c_test",
                 },
             .datasetLabel = "d1",
-            .storageMode = RBRGEN4_STORAGE_MODE_NORMAL,
-            .command = "enable config=c_test dataset=d1 storagemode=normal" COMMAND_TERMINATOR,
+            .command = "enable config=c_test dataset=d1" COMMAND_TERMINATOR,
             .response = "ERR-408 instrument was already enabled" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_HARDWARE_ERROR,
             .expectedState = RBRGEN4_UNKNOWN_INSTRUMENT_STATE,
@@ -963,8 +953,7 @@ TEST_LOGGER4(enable)
                     .label = "c_test",
                 },
             .datasetLabel = "d2",
-            .storageMode = RBRGEN4_STORAGE_MODE_NORMAL,
-            .command = "enable config=c_test dataset=d2 storagemode=normal" COMMAND_TERMINATOR,
+            .command = "enable config=c_test dataset=d2" COMMAND_TERMINATOR,
             .response = "ERR-436 instrument was already enabled with different "
                         "settings" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_HARDWARE_ERROR,
@@ -976,8 +965,7 @@ TEST_LOGGER4(enable)
                     .label = "c_test",
                 },
             .datasetLabel = "d1",
-            .storageMode = RBRGEN4_STORAGE_MODE_NORMAL,
-            .command = "enable config=c_test dataset=d1 storagemode=normal" COMMAND_TERMINATOR,
+            .command = "enable config=c_test dataset=d1" COMMAND_TERMINATOR,
             .response = "ERR-120 'd1' is already in use" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_HARDWARE_ERROR,
             .expectedState = RBRGEN4_UNKNOWN_INSTRUMENT_STATE,
@@ -988,8 +976,7 @@ TEST_LOGGER4(enable)
                     .label = "c_test",
                 },
             .datasetLabel = "d5",
-            .storageMode = RBRGEN4_STORAGE_MODE_NORMAL,
-            .command = "enable config=c_test dataset=d5 storagemode=normal" COMMAND_TERMINATOR,
+            .command = "enable config=c_test dataset=d5" COMMAND_TERMINATOR,
             .response = "ERR-431 dataset limit of '4' reached, delete dataset(s) to make "
                         "space" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_HARDWARE_ERROR,
@@ -1001,8 +988,7 @@ TEST_LOGGER4(enable)
                     .label = "c_empty",
                 },
             .datasetLabel = "d1",
-            .storageMode = RBRGEN4_STORAGE_MODE_NORMAL,
-            .command = "enable config=c_empty dataset=d1 storagemode=normal" COMMAND_TERMINATOR,
+            .command = "enable config=c_empty dataset=d1" COMMAND_TERMINATOR,
             .response =
                 "ERR-430 empty schedule list in configuration 'c_empty'" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_HARDWARE_ERROR,
@@ -1017,12 +1003,59 @@ TEST_LOGGER4(enable)
     for (int i = 0; tests[i].command != NULL; i++) {
         actual = RBRGEN4_UNKNOWN_INSTRUMENT_STATE;
         TestIOBuffers_init(buffers, tests[i].response, 0);
-        err = RBRGen4_enable(
-            conn, &tests[i].config, tests[i].datasetLabel, tests[i].storageMode, &actual);
+        err = RBRGen4_enable(conn, &tests[i].config, tests[i].datasetLabel, &actual);
         TEST_ASSERT_ENUM_EQ(tests[i].expectedError, err, RBRGen4Error);
         TEST_ASSERT_STR_EQ(tests[i].command, buffers->writeBuffer);
         TEST_ASSERT_ENUM_EQ(tests[i].expectedState, actual, RBRGen4InstrumentState);
     }
+
+    return true;
+}
+
+static RBRGen4Error verifyConfigLabel(RBRGen4 *conn, const char *label)
+{
+    RBRGen4Config config = {0};
+    RBRGen4InstrumentState state;
+    TEST_COPY_LABEL(config.label, label);
+    return RBRGen4_verify(conn, &config, "d_1", &state);
+}
+
+static RBRGen4Error verifyDatasetLabel(RBRGen4 *conn, const char *label)
+{
+    const RBRGen4Config config = {
+        .label = "c_1",
+    };
+    RBRGen4InstrumentState state;
+    /* `NULL` leaves the dataset out, which is not what is tested here. */
+    return RBRGen4_verify(conn, &config, label == NULL ? "" : label, &state);
+}
+
+static RBRGen4Error enableConfigLabel(RBRGen4 *conn, const char *label)
+{
+    RBRGen4Config config = {0};
+    RBRGen4InstrumentState state;
+    TEST_COPY_LABEL(config.label, label);
+    return RBRGen4_enable(conn, &config, "d_1", &state);
+}
+
+static RBRGen4Error enableDatasetLabel(RBRGen4 *conn, const char *label)
+{
+    const RBRGen4Config config = {
+        .label = "c_1",
+    };
+    RBRGen4InstrumentState state;
+    return RBRGen4_enable(conn, &config, label == NULL ? "" : label, &state);
+}
+
+/* The configuration's label and the dataset's are checked before the
+ * command: neither can be `all`, and a carriage return, a line feed, a space
+ * or a `/` would split or redirect it. */
+TEST_LOGGER4(deploymentRefusesNonLabels)
+{
+    TEST_ASSERT(TestLabel_refusesAll(conn, buffers, verifyConfigLabel));
+    TEST_ASSERT(TestLabel_refusesAll(conn, buffers, verifyDatasetLabel));
+    TEST_ASSERT(TestLabel_refusesAll(conn, buffers, enableConfigLabel));
+    TEST_ASSERT(TestLabel_refusesAll(conn, buffers, enableDatasetLabel));
 
     return true;
 }
@@ -1127,15 +1160,6 @@ TEST_LOGGER4(pause)
             .expectedError = RBRGEN4_SUCCESS,
             .expectedStatus = RBRGEN4_DEPLOYMENT_STATUS_PAUSED,
         },
-        /*
-         * Pausing a deployment that is waiting on its gating condition
-         * succeeds and leaves it gated, not paused.
-         */
-        {
-            .response = "pause status=gated" RESPONSE_TERMINATOR,
-            .expectedError = RBRGEN4_SUCCESS,
-            .expectedStatus = RBRGEN4_DEPLOYMENT_STATUS_GATED,
-        },
         {
             .response = "ERR-406 cannot pause while disabled" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_HARDWARE_ERROR,
@@ -1161,9 +1185,9 @@ TEST_LOGGER4(resume)
 {
     PauseResumeTest tests[] = {
         {
-            .response = "resume status=sampling" RESPONSE_TERMINATOR,
+            .response = "resume status=active" RESPONSE_TERMINATOR,
             .expectedError = RBRGEN4_SUCCESS,
-            .expectedStatus = RBRGEN4_DEPLOYMENT_STATUS_SAMPLING,
+            .expectedStatus = RBRGEN4_DEPLOYMENT_STATUS_ACTIVE,
         },
         {
             .response = "resume status=gated" RESPONSE_TERMINATOR,
@@ -1189,4 +1213,59 @@ TEST_LOGGER4(resume)
     };
 
     return test_pauseResume(conn, buffers, "resume" COMMAND_TERMINATOR, RBRGen4_resume, tests);
+}
+
+typedef struct PauseResumeRefusedTest {
+    const char *command;
+    RBRGen4Error (*call)(RBRGen4 *, RBRGen4DeploymentStatus *);
+    const char *response;
+    RBRGen4HardwareError expected;
+} PauseResumeRefusedTest;
+
+/* A refusal is reported as the hardware error its code names. */
+TEST_LOGGER4(pauseResumeRefused)
+{
+    PauseResumeRefusedTest tests[] = {
+        {
+            .command = "pause" COMMAND_TERMINATOR,
+            .call = RBRGen4_pause,
+            .response = "ERR-406 cannot pause while disabled" RESPONSE_TERMINATOR,
+            .expected = RBRGEN4_HARDWARE_ERROR_CANNOT_PAUSE_WHILE_DISABLED,
+        },
+        {
+            .command = "pause" COMMAND_TERMINATOR,
+            .call = RBRGen4_pause,
+            .response = "ERR-446 cannot pause a gated deployment" RESPONSE_TERMINATOR,
+            .expected = RBRGEN4_HARDWARE_ERROR_CANNOT_PAUSE_A_GATED_DEPLOYMENT,
+        },
+        {
+            .command = "resume" COMMAND_TERMINATOR,
+            .call = RBRGen4_resume,
+            .response = "ERR-407 cannot resume while disabled" RESPONSE_TERMINATOR,
+            .expected = RBRGEN4_HARDWARE_ERROR_CANNOT_RESUME_WHILE_DISABLED,
+        },
+        {
+            .command = "resume" COMMAND_TERMINATOR,
+            .call = RBRGen4_resume,
+            .response = "ERR-447 cannot resume a gated deployment" RESPONSE_TERMINATOR,
+            .expected = RBRGEN4_HARDWARE_ERROR_CANNOT_RESUME_A_GATED_DEPLOYMENT,
+        },
+        {0},
+    };
+
+    RBRGen4Error err;
+    RBRGen4DeploymentStatus actual;
+
+    for (int i = 0; tests[i].command != NULL; i++) {
+        actual = RBRGEN4_UNKNOWN_DEPLOYMENT_STATUS;
+        TestIOBuffers_init(buffers, tests[i].response, 0);
+        err = tests[i].call(conn, &actual);
+        TEST_ASSERT_STR_EQ(tests[i].command, buffers->writeBuffer);
+        TEST_ASSERT_ENUM_EQ(RBRGEN4_HARDWARE_ERROR, err, RBRGen4Error);
+        TEST_ASSERT_ENUM_EQ(
+            tests[i].expected, RBRGen4_getLastHardwareError(conn), RBRGen4HardwareError);
+        TEST_ASSERT_ENUM_EQ(RBRGEN4_UNKNOWN_DEPLOYMENT_STATUS, actual, RBRGen4DeploymentStatus);
+    }
+
+    return true;
 }

@@ -137,6 +137,8 @@ typedef enum RBRGen4InternalBatteryType {
     RBRGEN4_INTERNAL_BATTERY_LINIMNCO,
     /** NiMH */
     RBRGEN4_INTERNAL_BATTERY_NIMH,
+    /** Other/unknown internal battery type */
+    RBRGEN4_INTERNAL_BATTERY_OTHER,
     /** The number of specific internal battery types. */
     RBRGEN4_INTERNAL_BATTERY_COUNT,
     /** An unknown or unrecognized internal battery type. */
@@ -175,7 +177,7 @@ const char *RBRGen4InternalBatteryType_displayName(RBRGen4InternalBatteryType ty
  */
 typedef struct RBRGen4PowerInternal {
     /**
-     * \brief The measured voltage of any internal power source.
+     * \brief The measured voltage of any internal power source, in volts.
      *
      * \readonly
      */
@@ -184,7 +186,7 @@ typedef struct RBRGen4PowerInternal {
     RBRGen4InternalBatteryType batteryType;
     /**
      * \brief The accumulated energy used from the internal battery since the
-     * value was last reset.
+     * value was last reset, in millijoules.
      */
     float used;
 } RBRGen4PowerInternal;
@@ -313,7 +315,7 @@ const char *RBRGen4ExternalBatteryType_displayName(RBRGen4ExternalBatteryType ty
  */
 typedef struct RBRGen4PowerExternal {
     /**
-     * \brief The measured voltage of any external power source.
+     * \brief The measured voltage of any external power source, in volts.
      *
      * \readonly
      */
@@ -322,7 +324,7 @@ typedef struct RBRGen4PowerExternal {
     RBRGen4ExternalBatteryType batteryType;
     /**
      * \brief The accumulated energy used from the external battery since the
-     * value was last reset.
+     * value was last reset, in millijoules.
      */
     float used;
 } RBRGen4PowerExternal;
@@ -403,15 +405,13 @@ typedef struct RBRGen4Instrument {
     /**
      * \brief The instrument firmware version in Semantic Version form.
      *
-     * For example, `2.0.0-rc3-14-g5e07a2c91`.
+     * For example, `3.0.0-beta.0-10-g1bb23d9c8`.
      */
     char semver[RBRGEN4_ID_SEMVER_MAX + 1];
     /** \brief The firmware type of the instrument. */
     int32_t fwType;
     /** \brief Whether firmware upgrades are locked. */
     bool fwLock;
-    /** \brief The data type used by the instrument's samples. */
-    RBRGen4DataType dataType;
     /**
      * \brief The extended model name of the instrument.
      *
@@ -421,7 +421,7 @@ typedef struct RBRGen4Instrument {
     /**
      * \brief The version of the Gen4 command API implemented by the firmware.
      *
-     * For example, `2.1`. Empty when the parameter is not reported.
+     * For example, `3.2`. Empty when the parameter is not reported.
      */
     char apiVersion[RBRGEN4_ID_API_VERSION_MAX + 1];
 } RBRGen4Instrument;
@@ -491,7 +491,6 @@ RBRGen4Error RBRGen4_getOutputFormat(RBRGen4 *conn, RBRGen4OutputFormat *outputF
  * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
  * \return #RBRGEN4_HARDWARE_ERROR when the instrument refuses a value, or another hardware error
  *         occurs
- * \return #RBRGEN4_INVALID_PARAMETER_VALUE when the datatype is not a real value
  * \see RBRGen4_getOutputFormat()
  */
 RBRGen4Error RBRGen4_setOutputFormat(RBRGen4 *conn, const RBRGen4OutputFormat *outputFormat);

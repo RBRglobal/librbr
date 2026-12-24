@@ -15,8 +15,8 @@
  * configuration. Re-enabling with the park configuration only requires a
  * different label in RBRGen4_enable().
  *
- * \warning Clears all groups, schedules, configs, and datasets, then tries to
- * enable the instrument.
+ * \warning Clears all groups, schedules, sub-schedules, configs, and datasets,
+ * then tries to enable the instrument.
  */
 
 /* Required for errno. */
@@ -42,31 +42,36 @@
 #define TEMPERATURE "temperature_00"
 
 #define GROUP_PT_LABEL "gr_pt"
-#define GROUP_PT_CHANNELS     \
-    (RBRGen4Label[])          \
-    {                         \
-        PRESSURE, TEMPERATURE \
+#define GROUP_PT_CHANNELS       \
+    (RBRGen4ChannelReference[]) \
+    {                           \
+        PRESSURE, TEMPERATURE   \
     }
 #define GROUP_PT_CHANNEL_COUNT 2
 
 #define GROUP_P_LABEL "gr_p"
-#define GROUP_P_CHANNELS \
-    (RBRGen4Label[])     \
-    {                    \
-        PRESSURE         \
+#define GROUP_P_CHANNELS        \
+    (RBRGen4ChannelReference[]) \
+    {                           \
+        PRESSURE                \
     }
 #define GROUP_P_CHANNEL_COUNT 1
 
-/* Each schedule samples one group. The ascent schedules sample quickly, the
- * park schedules slowly. Periods are in milliseconds. */
-#define SCHEDULE_ASC_PT_LABEL   "sch_asc_pt"
-#define SCHEDULE_ASC_PT_PERIOD  1000
-#define SCHEDULE_ASC_P_LABEL    "sch_asc_p"
-#define SCHEDULE_ASC_P_PERIOD   5000
-#define SCHEDULE_PARK_PT_LABEL  "sch_park_pt"
-#define SCHEDULE_PARK_PT_PERIOD (6 * 60 * 60 * 1000)
-#define SCHEDULE_PARK_P_LABEL   "sch_park_p"
-#define SCHEDULE_PARK_P_PERIOD  (12 * 60 * 60 * 1000)
+/* Each schedule samples one group continuously, through a sub-schedule of its
+ * own. The ascent schedules sample quickly, the park schedules slowly. Periods
+ * are in milliseconds. */
+#define SCHEDULE_ASC_PT_LABEL     "sch_asc_pt"
+#define SUBSCHEDULE_ASC_PT_LABEL  "ss_asc_pt"
+#define SCHEDULE_ASC_PT_PERIOD    1000
+#define SCHEDULE_ASC_P_LABEL      "sch_asc_p"
+#define SUBSCHEDULE_ASC_P_LABEL   "ss_asc_p"
+#define SCHEDULE_ASC_P_PERIOD     5000
+#define SCHEDULE_PARK_PT_LABEL    "sch_park_pt"
+#define SUBSCHEDULE_PARK_PT_LABEL "ss_park_pt"
+#define SCHEDULE_PARK_PT_PERIOD   (6 * 60 * 60 * 1000)
+#define SCHEDULE_PARK_P_LABEL     "sch_park_p"
+#define SUBSCHEDULE_PARK_P_LABEL  "ss_park_p"
+#define SCHEDULE_PARK_P_PERIOD    (12 * 60 * 60 * 1000)
 
 #define CONFIG_ASCENT_LABEL "cf_ascent"
 #define CONFIG_ASCENT_SCHEDULES                     \
@@ -119,7 +124,7 @@ RBRGen4Error disableIgnoreWarning(RBRGen4 *conn, RBRGen4InstrumentState *state)
 }
 
 /* Create a group and give it its channels. */
-RBRGen4Error createGroup(RBRGen4 *conn, const char *label, RBRGen4Label channels[],
+RBRGen4Error createGroup(RBRGen4 *conn, const char *label, RBRGen4ChannelReference channels[],
                          int32_t channelCount)
 {
     RBRGen4Error err = RBRGen4_createGroup(conn, label);
@@ -137,10 +142,10 @@ RBRGen4Error createGroup(RBRGen4 *conn, const char *label, RBRGen4Label channels
         logCmdError(conn, err, "Failed to get new group");
         return err;
     }
-    const RBRGen4LabelList channelList = {
+    const RBRGen4ChannelReferenceList channelList = {
         .size = channelCount,
         .len = channelCount,
-        .labels = channels,
+        .references = channels,
     };
     err = RBRGen4_setGroup(conn, &group, &channelList);
     if (err) {
@@ -149,12 +154,51 @@ RBRGen4Error createGroup(RBRGen4 *conn, const char *label, RBRGen4Label channels
     return err;
 }
 
-/* Create a continuous schedule sampling one group at the given period. The
- * remaining parameters are left at the instrument's defaults. */
-RBRGen4Error createContinuousSchedule(RBRGen4 *conn, const char *label, const char *groupLabel,
+/* Create a sub-schedule sampling at the given period from the start of the
+ * deployment to its end, releasing every acquisition as a sample. */
+RBRGen4Error createContinuousSubschedule(RBRGen4 *conn, const char *label, RBRGen4Period period)
+{
+    RBRGen4Error err = RBRGen4_createSubschedule(conn, label);
+    if (err) {
+        logCmdError(conn, err, "Failed to create new sub-schedule");
+        return err;
+    }
+
+    /* Get default instrument sub-schedule parameters */
+    RBRGen4Subschedule subschedule;
+    snprintf(subschedule.label, sizeof(subschedule.label), "%s", label);
+    err = RBRGen4_getSubschedule(conn, &subschedule, NULL, NULL);
+    if (err) {
+        logCmdError(conn, err, "Failed to get new sub-schedule");
+        return err;
+    }
+
+    /* Set desired instrument sub-schedule parameters */
+    subschedule.entryCond = RBRGEN4_SUBSCHEDULE_ENTRY_COND_IMMEDIATE;
+    subschedule.exitCond = RBRGEN4_SUBSCHEDULE_EXIT_COND_NONE;
+    subschedule.period = period;
+    subschedule.window = RBRGEN4_SUBSCHEDULE_WINDOW_OFF;
+    subschedule.downsampling = false;
+    err = RBRGen4_setSubschedule(conn, &subschedule, NULL, NULL);
+    if (err) {
+        logCmdError(conn, err, "Failed to set new sub-schedule");
+    }
+    return err;
+}
+
+/* Create a continuous schedule sampling one group at the given period, through
+ * a sub-schedule of its own. The remaining parameters are left at the
+ * instrument's defaults. */
+RBRGen4Error createContinuousSchedule(RBRGen4 *conn, const char *label,
+                                      const char *subscheduleLabel, const char *groupLabel,
                                       RBRGen4Period period)
 {
-    RBRGen4Error err = RBRGen4_createSchedule(conn, label);
+    RBRGen4Error err = createContinuousSubschedule(conn, subscheduleLabel, period);
+    if (err) {
+        return err;
+    }
+
+    err = RBRGen4_createSchedule(conn, label);
     if (err) {
         logCmdError(conn, err, "Failed to create new schedule");
         return err;
@@ -163,15 +207,15 @@ RBRGen4Error createContinuousSchedule(RBRGen4 *conn, const char *label, const ch
     /* Get default instrument schedule parameters */
     RBRGen4Schedule schedule;
     snprintf(schedule.label, sizeof(schedule.label), "%s", label);
-    err = RBRGen4_getSchedule(conn, &schedule, NULL);
+    err = RBRGen4_getSchedule(conn, &schedule, NULL, NULL, NULL);
     if (err) {
         logCmdError(conn, err, "Failed to get new schedule");
         return err;
     }
 
-    /* Set desired instrument schedule parameters */
-    schedule.mode = RBRGEN4_SCHEDULE_MODE_CONTINUOUS;
-    schedule.parameters.continuous.period = period;
+    /* Set desired instrument schedule parameters: run the sub-schedule once,
+     * which never ends */
+    schedule.repeat = RBRGEN4_SCHEDULE_REPEAT_OFF;
     /* Store the schedule's data where the instrument offers to */
     if (schedule.storage != RBRGEN4_SCHEDULE_STORAGE_UNAVAILABLE) {
         schedule.storage = RBRGEN4_SCHEDULE_STORAGE_ON;
@@ -183,7 +227,14 @@ RBRGen4Error createContinuousSchedule(RBRGen4 *conn, const char *label, const ch
         .len = 1,
         .labels = groups,
     };
-    err = RBRGen4_setSchedule(conn, &schedule, &groupList);
+    RBRGen4Label subschedules[1];
+    snprintf(subschedules[0], sizeof(subschedules[0]), "%s", subscheduleLabel);
+    const RBRGen4LabelList subscheduleList = {
+        .size = 1,
+        .len = 1,
+        .labels = subschedules,
+    };
+    err = RBRGen4_setSchedule(conn, &schedule, &groupList, &subscheduleList, NULL);
     if (err) {
         logCmdError(conn, err, "Failed to set new schedule");
     }
@@ -267,6 +318,13 @@ int main(int argc, char *argv[])
         goto fileCleanup;
     }
 
+    /* Stop before anything below disables an instrument with an older API or
+     * deletes its datasets: libRBR 3.0 needs API 3.x. */
+    err = requireApiVersion3(&conn, programName);
+    if (err) {
+        goto instrumentCleanup;
+    }
+
     /* Ensure instrument is disabled before trying to run Unsafe commands
      * (commands that cannot be run while the instrument is enabled) */
     RBRGen4InstrumentState loggingState;
@@ -299,6 +357,11 @@ int main(int argc, char *argv[])
         logCmdError(&conn, err, "Failed to delete all schedules");
         goto instrumentCleanup;
     }
+    err = RBRGen4_deleteSubscheduleAll(&conn);
+    if (err) {
+        logCmdError(&conn, err, "Failed to delete all sub-schedules");
+        goto instrumentCleanup;
+    }
     err = RBRGen4_deleteGroupAll(&conn);
     if (err) {
         logCmdError(&conn, err, "Failed to delete all groups");
@@ -316,23 +379,32 @@ int main(int argc, char *argv[])
     }
 
     /* Create the schedules: two fast for the ascent, two slow for parking */
-    err = createContinuousSchedule(
-        &conn, SCHEDULE_ASC_PT_LABEL, GROUP_PT_LABEL, SCHEDULE_ASC_PT_PERIOD);
-    if (err) {
-        goto instrumentCleanup;
-    }
-    err =
-        createContinuousSchedule(&conn, SCHEDULE_ASC_P_LABEL, GROUP_P_LABEL, SCHEDULE_ASC_P_PERIOD);
-    if (err) {
-        goto instrumentCleanup;
-    }
-    err = createContinuousSchedule(
-        &conn, SCHEDULE_PARK_PT_LABEL, GROUP_PT_LABEL, SCHEDULE_PARK_PT_PERIOD);
+    err = createContinuousSchedule(&conn,
+                                   SCHEDULE_ASC_PT_LABEL,
+                                   SUBSCHEDULE_ASC_PT_LABEL,
+                                   GROUP_PT_LABEL,
+                                   SCHEDULE_ASC_PT_PERIOD);
     if (err) {
         goto instrumentCleanup;
     }
     err = createContinuousSchedule(
-        &conn, SCHEDULE_PARK_P_LABEL, GROUP_P_LABEL, SCHEDULE_PARK_P_PERIOD);
+        &conn, SCHEDULE_ASC_P_LABEL, SUBSCHEDULE_ASC_P_LABEL, GROUP_P_LABEL, SCHEDULE_ASC_P_PERIOD);
+    if (err) {
+        goto instrumentCleanup;
+    }
+    err = createContinuousSchedule(&conn,
+                                   SCHEDULE_PARK_PT_LABEL,
+                                   SUBSCHEDULE_PARK_PT_LABEL,
+                                   GROUP_PT_LABEL,
+                                   SCHEDULE_PARK_PT_PERIOD);
+    if (err) {
+        goto instrumentCleanup;
+    }
+    err = createContinuousSchedule(&conn,
+                                   SCHEDULE_PARK_P_LABEL,
+                                   SUBSCHEDULE_PARK_P_LABEL,
+                                   GROUP_P_LABEL,
+                                   SCHEDULE_PARK_P_PERIOD);
     if (err) {
         goto instrumentCleanup;
     }
@@ -355,7 +427,7 @@ int main(int argc, char *argv[])
         logCmdError(&conn, err, "Failed to get deployment");
         goto instrumentCleanup;
     }
-    deployment.gate = RBRGEN4_DEPLOYMENT_GATE_NONE;
+    deployment.gate = RBRGEN4_DEPLOYMENT_GATE_OFF;
     err = RBRGen4_setDeployment(&conn, &deployment);
     if (err) {
         logCmdError(&conn, err, "Failed to set deployment");
@@ -371,14 +443,12 @@ int main(int argc, char *argv[])
     };
     /* An instrument which does not store data takes no dataset label. */
     const char *datasetLabel = storesData ? NEW_DATASET_LABEL : NULL;
-    err = RBRGen4_verify(
-        &conn, &configAscent, datasetLabel, RBRGEN4_STORAGE_MODE_NORMAL, &loggingState);
+    err = RBRGen4_verify(&conn, &configAscent, datasetLabel, &loggingState);
     if (err) {
         logCmdError(&conn, err, "Failed to verify ascent configuration");
         goto instrumentCleanup;
     }
-    err = RBRGen4_verify(
-        &conn, &configPark, datasetLabel, RBRGEN4_STORAGE_MODE_NORMAL, &loggingState);
+    err = RBRGen4_verify(&conn, &configPark, datasetLabel, &loggingState);
     if (err) {
         logCmdError(&conn, err, "Failed to verify park configuration");
         goto instrumentCleanup;
@@ -386,8 +456,7 @@ int main(int argc, char *argv[])
     printf("%s: Both instrument configurations verified\n", programName);
 
     /* Enable the instrument with the ascent configuration */
-    err = RBRGen4_enable(
-        &conn, &configAscent, datasetLabel, RBRGEN4_STORAGE_MODE_NORMAL, &loggingState);
+    err = RBRGen4_enable(&conn, &configAscent, datasetLabel, &loggingState);
     if (err) {
         logCmdError(&conn, err, "Failed to enable instrument");
         goto instrumentCleanup;

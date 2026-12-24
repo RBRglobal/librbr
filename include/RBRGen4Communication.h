@@ -31,6 +31,8 @@ typedef enum RBRGen4LinkType {
     RBRGEN4_LINK_TYPE_USB,
     /** Serial connectivity. */
     RBRGEN4_LINK_TYPE_SERIAL,
+    /** Wi-Fi connectivity. On the L4 only. */
+    RBRGEN4_LINK_TYPE_WIFI,
     /** The number of specific link types. */
     RBRGEN4_LINK_TYPE_COUNT,
     /** An unknown or unrecognized link type. */
@@ -126,10 +128,8 @@ typedef enum RBRGen4LinkSerialMode {
     RBRGEN4_LINK_SERIAL_MODE_RS485F = 1 << 1,
     /** 0-3.3V logic, idle high. */
     RBRGEN4_LINK_SERIAL_MODE_UART = 1 << 2,
-    /** 0-3.3V logic, idle low. */
-    RBRGEN4_LINK_SERIAL_MODE_UART_IDLE_LOW = 1 << 3,
     /** Corresponds to the largest serial mode enum value. */
-    RBRGEN4_LINK_SERIAL_MODE_MAX = RBRGEN4_LINK_SERIAL_MODE_UART_IDLE_LOW,
+    RBRGEN4_LINK_SERIAL_MODE_MAX = RBRGEN4_LINK_SERIAL_MODE_UART,
 } RBRGen4LinkSerialMode;
 
 /**

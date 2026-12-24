@@ -43,10 +43,10 @@
 #define TEMPERATURE "temperature_00"
 
 /* The channels to poll by list. */
-#define POLL_PT_CHANNELS      \
-    (RBRGen4Label[])          \
-    {                         \
-        PRESSURE, TEMPERATURE \
+#define POLL_PT_CHANNELS        \
+    (RBRGen4ChannelReference[]) \
+    {                           \
+        PRESSURE, TEMPERATURE   \
     }
 #define POLL_PT_CHANNEL_COUNT 2
 
@@ -181,6 +181,7 @@ int main(int argc, char *argv[])
 
     /* Size the readings storage for the channels the instrument reports. */
     double sampleReadings[CHANNEL_COUNT];
+    /* The initializer zeroes every other field, as libRBR needs. */
     RBRGen4Sample sample = {
         .size = CHANNEL_COUNT,
         .readings = sampleReadings,
@@ -197,10 +198,10 @@ int main(int argc, char *argv[])
     /* Poll only the pressure and temperature channels. Readings are reported
      * in the order requested. */
     printf("timestamp, %s, %s\n", PRESSURE, TEMPERATURE);
-    const RBRGen4LabelList pollPtChannelList = {
+    const RBRGen4ChannelReferenceList pollPtChannelList = {
         .size = POLL_PT_CHANNEL_COUNT,
         .len = POLL_PT_CHANNEL_COUNT,
-        .labels = POLL_PT_CHANNELS,
+        .references = POLL_PT_CHANNELS,
     };
     for (int32_t i = 0; i < POLL_COUNT; i++) {
         err = RBRGen4_pollChannels(&conn, requireLabel, &pollPtChannelList, &sample);

@@ -139,7 +139,7 @@ extern const char *RBRGEN4_LIB_BUILD_DATE;
 /**
  * \brief One label in a list of labels.
  *
- * Gives the list helpers a single type to work in. Structure members are
+ * Gives the list helpers a single type to work in. Most structure members are
  * declared with their own label constants rather than this type; a label type
  * wider than this makes the call a type error rather than a silent misread.
  */
@@ -163,6 +163,73 @@ typedef struct RBRGen4LabelList {
     /** \brief User provided array of labels. */
     RBRGen4Label *labels;
 } RBRGen4LabelList;
+
+/**
+ * \brief The maximum number of characters in a channel reference: a channel
+ * label, or an aggregate channel such as `mean_f32(temperature_00)` or
+ * `count_i32()`.
+ *
+ * The longest is `median_f32` or `median_f64` around a label of
+ * #RBRGEN4_LABEL_NAME_MAX characters: 11 characters, the label and `)`.
+ * Does not include any null terminator.
+ */
+#define RBRGEN4_CHANNEL_REFERENCE_MAX 43
+
+/**
+ * \brief One entry in a list of channels which may hold aggregate channels.
+ *
+ * \see #RBRGEN4_CHANNEL_REFERENCE_MAX
+ */
+typedef char RBRGen4ChannelReference[RBRGEN4_CHANNEL_REFERENCE_MAX + 1];
+
+/**
+ * \brief A list of channel references stored in a user provided buffer
+ * (#references).
+ *
+ * Channel lists whose entries may be aggregate channels (a group's channels,
+ * a poll's or a warmup's channels) take this list in place of an
+ * RBRGen4LabelList, as an aggregate channel is longer than a label. It is
+ * used as RBRGen4LabelList is.
+ */
+typedef struct RBRGen4ChannelReferenceList {
+    /** \brief The number of references #references can hold. */
+    int32_t size;
+
+    /** \brief The number of references stored in #references. Never exceeds #size. */
+    int32_t len;
+
+    /** \brief User provided array of references. */
+    RBRGen4ChannelReference *references;
+} RBRGen4ChannelReferenceList;
+
+/**
+ * \brief The maximum number of characters in a reference to a channel as a
+ * schedule releases it, `<schedule_label>.<channel>`, such as
+ * `ref.mean_f32(pressure_00)`.
+ *
+ * A label of #RBRGEN4_LABEL_NAME_MAX characters, the period, and a channel
+ * reference of #RBRGEN4_CHANNEL_REFERENCE_MAX characters. Does not include any
+ * null terminator.
+ */
+#define RBRGEN4_SCHEDULE_CHANNEL_REFERENCE_MAX 75
+
+/**
+ * \brief A reference to a channel as a schedule releases it.
+ *
+ * An empty string when the instrument reports the reference as `null`: unset.
+ *
+ * \see #RBRGEN4_SCHEDULE_CHANNEL_REFERENCE_MAX
+ */
+typedef char RBRGen4ScheduleChannelReference[RBRGEN4_SCHEDULE_CHANNEL_REFERENCE_MAX + 1];
+
+/**
+ * \brief The value of an integer parameter which the instrument reports as
+ * `na`: not set.
+ *
+ * A real parameter reported as `na` reads as NaN, and a label or reference
+ * reported as `null` as an empty string.
+ */
+#define RBRGEN4_NOT_SET (-1)
 
 /**
  * A date and time in milliseconds since the Unix epoch
@@ -207,7 +274,15 @@ typedef enum RBRGen4Error {
     RBRGEN4_MISSING_CALLBACK,
     /** An unrecoverable error from within a user callback function. */
     RBRGEN4_CALLBACK_ERROR,
-    /** A timeout occurred. */
+    /**
+     * A timeout occurred.
+     *
+     * The instrument may still answer the command which timed out, and a later
+     * call can take that late answer for its own. To resynchronise, call
+     * RBRGen4_getId4() until it succeeds, a bounded number of times. See
+     * "After a Timeout" in the timeouts documentation, which says which late
+     * answers are skipped and which are not.
+     */
     RBRGEN4_TIMEOUT,
     /** The instrument or command is unsupported by the library. */
     RBRGEN4_UNSUPPORTED,
@@ -223,7 +298,8 @@ typedef enum RBRGen4Error {
     RBRGEN4_INVALID_PARAMETER_VALUE,
     /**
      * The command succeeded but the user provided buffer could not hold
-     * everything the instrument reported; only what fits was stored.
+     * everything the instrument reported, such as the entries of a list or the
+     * readings of a polled sample; only what fits was stored.
      */
     RBRGEN4_TRUNCATED,
     /**
@@ -233,8 +309,6 @@ typedef enum RBRGen4Error {
      * \see RBRGen4_readSample()
      */
     RBRGEN4_SAMPLE,
-    /** Communication error. */
-    RBRGEN4_COMMUNICATION_ERROR,
     /** The number of specific errors. Should not be used as an error value. */
     RBRGEN4_ERROR_COUNT,
     /** An unknown or unrecognized error. */
@@ -247,6 +321,10 @@ typedef enum RBRGen4Error {
  * Names are a “friendlier” version of the error enum constant names: they have
  * the `RBRGEN4_` prefix removed, are converted to lower-case, and words
  * are space-separated instead of underscore-separated.
+ *
+ * The count of an enum and a value the library does not know share one name,
+ * `unknown`, to save flash; for a library error it is `unknown error`, and for
+ * a hardware error `unknown hardware error`. A name is never `NULL`.
  *
  * For example:
  *
@@ -272,36 +350,47 @@ typedef enum RBRGen4Error {
 const char *RBRGen4Error_name(RBRGen4Error error);
 
 /**
- * \brief Possible instrument dataType.
- * dataType is the numeric format used to store data values in the memory for
- * all channels. Options include float32|float64|calfloat64.
+ * \brief The datatype of a column of a sample: the type in which the
+ * instrument stores and streams a channel's readings (`channel <label>
+ * datatype`, since API 3.0).
+ *
+ * A channel reports its own, RBRGen4Channel.dataType. An aggregate channel's
+ * is the one its function's name ends with, whatever the channel it
+ * aggregates: `_f32` float32, `_f64` float64, `_i32` int32.
+ *
+ * libRBR reads every column of a sample as a number, whatever its datatype.
  */
 typedef enum RBRGen4DataType {
-    /** IEEE single precision floating point.
-     * Most instruments will use this dataType. */
+    /** IEEE 754 single precision. */
     RBRGEN4_DATA_TYPE_FLOAT32,
-    /** IEEE double precision floating point. Instruments with very high
-     * precision may use this format to maintain the necessary level
-     * of resolution.  */
+    /** IEEE 754 double precision. */
     RBRGEN4_DATA_TYPE_FLOAT64,
-    /** Same as Float64, but no calibration equation applied. It is presented
-     * as a ratio compared to nominal full-scale, so the expected range is
-     * nominally 0.0 to 1.0. The full theoretical range is -2.0 to +2.0, but the
-     * output of most channels will remain within or close to the expected
-     * nominal range.
+    /** A signed 32-bit integer. */
+    RBRGEN4_DATA_TYPE_INT32,
+    /**
+     * A 32-bit integer: the 0-based index of the value among those the
+     * channel's calibration equation names.
      */
-    RBRGEN4_DATA_TYPE_CALFLOAT64,
+    RBRGEN4_DATA_TYPE_ENUM,
+    /**
+     * Up to 127 bytes, stored in a fixed 128 and streamed as two hexadecimal
+     * digits per byte, or `%` when empty.
+     */
+    RBRGEN4_DATA_TYPE_BYTES128,
     /** The number of specific datatypes. */
     RBRGEN4_DATA_TYPE_COUNT,
-    /** An unknown or unrecognized dataType. */
+    /** An unknown or unrecognized datatype. */
     RBRGEN4_UNKNOWN_DATA_TYPE,
 } RBRGen4DataType;
 
 /**
- * \brief Get a human-readable string name for a dataType.
+ * \brief Get a human-readable string name for a datatype.
  *
- * \param [in] dataType the dataType
- * \return a string name for the dataType
+ * The name of each specific datatype is the API's spelling, as
+ * `channel <label> datatype` reports it.
+ *
+ * \param [in] dataType the datatype
+ * \return a string name for the datatype
  * \see RBRGen4Error_name() for a description of the format of names
  */
 const char *RBRGen4DataType_name(RBRGen4DataType dataType);
@@ -343,8 +432,6 @@ typedef struct RBRGen4OutputFormat {
      * report it.
      */
     bool crc;
-    /** \brief The numeric format used to report data values. */
-    RBRGen4DataType dataType;
 } RBRGen4OutputFormat;
 
 /**
@@ -352,13 +439,12 @@ typedef struct RBRGen4OutputFormat {
  *
  * \see RBRGen4_open()
  */
-#define RBRGEN4_DEFAULT_OUTPUT_FORMAT          \
-    ((RBRGen4OutputFormat) {                   \
-        .sn = false,                           \
-        .scheduleLabel = true,                 \
-        .dateTime = true,                      \
-        .crc = false,                          \
-        .dataType = RBRGEN4_DATA_TYPE_FLOAT32, \
+#define RBRGEN4_DEFAULT_OUTPUT_FORMAT \
+    ((RBRGen4OutputFormat) {          \
+        .sn = false,                  \
+        .scheduleLabel = true,        \
+        .dateTime = true,             \
+        .crc = false,                 \
     })
 
 /**
@@ -382,7 +468,7 @@ typedef struct RBRGen4Id4 {
     /**
      * \brief The instrument firmware version in Semantic Version form.
      *
-     * For example, `2.0.0-rc3-14-g5e07a2c91`.
+     * For example, `3.0.0-beta.0-10-g1bb23d9c8`.
      *
      * \readonly
      */
@@ -390,7 +476,7 @@ typedef struct RBRGen4Id4 {
     /**
      * \brief The version of the Gen4 command API implemented by the firmware.
      *
-     * For example, `2.1`. Empty when the parameter is not reported.
+     * For example, `3.2`. Empty when the parameter is not reported.
      *
      * \readonly
      */
@@ -417,6 +503,11 @@ struct RBRGen4;
  * based on CLOCK_BOOTTIME (or CLOCK_MONOTONIC on older systems where
  * CLOCK_BOOTTIME is unavailable).
  *
+ * This clock also drives every timeout the library applies: the command
+ * timeout, the poll timeout, and the wait for the rest of a download. A clock
+ * which stands still disables them all, and a read callback which returns no
+ * data then keeps the library waiting forever.
+ *
  * \param [in] conn the instrument for which the time is being requested
  * \param [out] time the current platform time in milliseconds
  * \return #RBRGEN4_SUCCESS when the time is successfully retrieved
@@ -430,10 +521,7 @@ typedef RBRGen4Error (*RBRGen4TimeCallback)(const struct RBRGen4 *conn, RBRGen4D
  * \brief Callback to suspend instrument activity for a fixed amount of time.
  *
  * Library functions will call this user code when they know the instrument
- * will be unavailable particularly when waking the instrument from sleep.
- *
- * Library functions will call this user code to suspend activity for a fixed amount
- * of time.
+ * will be unavailable, particularly when waking the instrument from sleep.
  *
  * \param [in] conn the instrument for which sleep is being requested
  * \param [in] time the duration for which a sleep is requested in milliseconds
@@ -476,6 +564,14 @@ typedef RBRGen4Error (*RBRGen4SleepCallback)(const struct RBRGen4 *conn, RBRGen4
  * semantics of communication timeouts and to implement them. This could be a
  * constant read/write timeout, or a per-connection timeout tied to the
  * instrument by the user data pointer; the library is unopinionated.
+ *
+ * There are two ways to say that no data has arrived:
+ *
+ * - #RBRGEN4_SUCCESS with \a size set to 0 means “nothing yet”. The library
+ *   calls again, and applies its own timeout: RBRGen4.commandTimeout or
+ *   RBRGen4.pollTimeout from the start of the wait for a response or a sample,
+ *   and RBRGen4.commandTimeout since the last byte during a download.
+ * - #RBRGEN4_TIMEOUT ends the wait at once, whatever those timeouts are.
  *
  * \param [in] conn the instrument for which data is being requested
  * \param [in,out] data where up to \a size bytes of data can be written
@@ -768,6 +864,8 @@ typedef struct RBRGen4 {
     /**
      * \brief The poll timeout in milliseconds.
      *
+     * It bounds the wait for a polled sample and for a warmup's answer, both
+     * of which come once the channels have settled.
      * RBRGen4_open() sets it to twice the command timeout. See the Timeouts
      * page of the documentation for details on how the library handles
      * timeouts.
@@ -862,13 +960,13 @@ typedef struct RBRGen4 {
  *
  * This constructor supports only 4th-generation RBR instruments. If the
  * constructor detects an unsupported instrument during connection,
- * #RBRGEN4_UNSUPPORTED is returned.
+ * #RBRGEN4_UNSUPPORTED is returned. When nothing answers at all, the result is
+ * #RBRGEN4_UNSUPPORTED too, not #RBRGEN4_TIMEOUT. The version of the command
+ * API is not checked: it is in RBRGen4Id4.apiVersion, which RBRGen4_getId4()
+ * reads.
  *
- * Until this function has read the instrument's output format, the library
- * assumes it to be #RBRGEN4_DEFAULT_OUTPUT_FORMAT. Samples streamed
- * in any other format while the connection is being opened are not
- * recognised as samples: they are discarded rather than passed to
- * RBRGen4Environment.sample.
+ * Samples which arrive while the connection is being opened are discarded, not
+ * passed to RBRGen4Environment.sample.
  *
  * In the event of any return value other than #RBRGEN4_SUCCESS, no cleanup of
  * library resources is required. In the event of a successful result,
@@ -883,12 +981,12 @@ typedef struct RBRGen4 {
  * \return #RBRGEN4_INVALID_PARAMETER_VALUE when a buffer is missing or empty, or
  *         RBRGen4Environment.sampleBuffer has no readings storage
  * \return #RBRGEN4_COMMAND_TOO_LONG when the command buffer cannot hold the opening command
- * \return #RBRGEN4_TIMEOUT when a timeout occurs
+ * \return #RBRGEN4_TIMEOUT when the instrument identifies itself, then stops answering
  * \return #RBRGEN4_RESPONSE_TOO_LONG when the response buffer cannot hold the instrument's reply
  * \return #RBRGEN4_CALLBACK_ERROR returned by a callback
  * \return #RBRGEN4_HARDWARE_ERROR when the instrument rejects the `instrument outputformat`
  *         command, or another hardware error occurs
- * \return #RBRGEN4_UNSUPPORTED when the instrument is unsupported
+ * \return #RBRGEN4_UNSUPPORTED when the instrument is unsupported, or nothing answers
  * \see RBRGen4_close()
  * \see RBRGen4_setOutputFormat()
  */
@@ -986,7 +1084,7 @@ RBRCommonGeneration RBRGen4_getGeneration(const RBRGen4 *conn);
  * \brief Get the command timeout.
  *
  * \param [in] conn the instrument connection
- * \return the command timeout
+ * \return the command timeout in milliseconds
  * \see RBRGen4_setCommandTimeout()
  */
 RBRGen4DateTime RBRGen4_getCommandTimeout(const RBRGen4 *conn);
@@ -994,8 +1092,10 @@ RBRGen4DateTime RBRGen4_getCommandTimeout(const RBRGen4 *conn);
 /**
  * \brief Set the command timeout.
  *
+ * Leaves the poll timeout as it is: see RBRGen4_setPollTimeout().
+ *
  * \param [in] conn the instrument connection
- * \param [in] commandTimeout the new command timeout
+ * \param [in] commandTimeout the new command timeout in milliseconds
  * \see RBRGen4_getCommandTimeout()
  */
 void RBRGen4_setCommandTimeout(RBRGen4 *conn, const RBRGen4DateTime commandTimeout);
@@ -1004,7 +1104,7 @@ void RBRGen4_setCommandTimeout(RBRGen4 *conn, const RBRGen4DateTime commandTimeo
  * \brief Get the poll timeout.
  *
  * \param [in] conn the instrument connection
- * \return the poll timeout
+ * \return the poll timeout in milliseconds
  * \see RBRGen4_setPollTimeout()
  */
 RBRGen4DateTime RBRGen4_getPollTimeout(const RBRGen4 *conn);
@@ -1013,7 +1113,7 @@ RBRGen4DateTime RBRGen4_getPollTimeout(const RBRGen4 *conn);
  * \brief Set the poll timeout.
  *
  * \param [in] conn the instrument connection
- * \param [in] pollTimeout the new poll timeout
+ * \param [in] pollTimeout the new poll timeout in milliseconds
  * \see RBRGen4_getPollTimeout()
  */
 void RBRGen4_setPollTimeout(RBRGen4 *conn, const RBRGen4DateTime pollTimeout);
